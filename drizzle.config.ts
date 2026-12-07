@@ -1,10 +1,10 @@
-import { defineConfig } from 'drizzle-kit';
+import { defineConfig } from "drizzle-kit";
 
 export default defineConfig({
-  schema: './core/db.ts',
-  out: './.data/migrations',
-  dialect: 'sqlite',
+  schema: "./backend/src/modules/storage/database.ts",
+  out: "./.data/migrations",
+  dialect: "sqlite",
   dbCredentials: {
-    url: process.env.ORCHESTRATOR_DB_PATH ?? './.data/orchestrator.db',
+    url: process.env.ORCHESTRATOR_DB_PATH ?? "./.data/orchestrator.db",
   },
 });

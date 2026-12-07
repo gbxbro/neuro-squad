@@ -17,12 +17,13 @@
     "resolveJsonModule": true
   },
   "include": [
-    "core/**/*.ts",
+    "backend/src/**/*.ts",
+    "frontend/src/**/*.ts",
+    "frontend/src/**/*.tsx",
+    "scripts/**/*.ts",
     "tests/**/*.ts",
-    "web/src/**/*.ts",
-    "web/src/**/*.tsx",
     "drizzle.config.ts",
     "vite.config.ts"
   ],
-  "exclude": ["node_modules", ".data", ".runs", ".workspaces", "web/dist"]
+  "exclude": ["node_modules", ".data", ".runs", ".workspaces", "frontend/dist"]
 }

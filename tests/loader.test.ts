@@ -9,7 +9,7 @@ import {
   loadRepoInstructions,
   loadSkills,
   parseMarkdownFrontmatter,
-} from "../core/loader";
+} from "../backend/src/modules/instructions";
 
 const tempDirs: string[] = [];
 

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { getModeConfig, isModeId, MODE_IDS, MODE_LIST, MODES } from '../core/modes';
+import { getModeConfig, isModeId, MODE_IDS, MODE_LIST, MODES } from '../backend/src/domain/modes';
 import {
   PlanSchema,
   RepoProfileSchema,
   ReviewSchema,
   RunStreamEventSchema,
   SummaryEventSchema,
-} from '../core/types';
+} from '../backend/src/domain/types';
 
 describe('core/modes', () => {
   test('declares all 5 required modes with correct worktree and badge settings', () => {

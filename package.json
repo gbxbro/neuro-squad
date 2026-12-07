@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev:server": "bun --watch core/server.ts",
+    "dev:server": "bun --watch backend/src/index.ts",
     "dev:web": "bunx --bun vite",
     "build:web": "bunx --bun vite build",
-    "start": "bun core/server.ts",
+    "start": "bun backend/src/index.ts",
     "check:models": "bun scripts/check-models.ts",
     "db:push": "bunx --bun drizzle-kit push",
     "test": "bun test",

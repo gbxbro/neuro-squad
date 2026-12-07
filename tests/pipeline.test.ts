@@ -2,15 +2,15 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRunStore } from '../core/db';
-import { calculateCost, resolveModel } from '../core/llm';
+import { createRunStore } from '../backend/src/modules/storage';
+import { calculateCost, resolveModel } from '../backend/src/modules/llm';
 import {
   buildAtMentionContext,
   detectDeterministicRepoProfile,
   OrchestratorEventBus,
   PipelineEngine,
   readTrace,
-} from '../core/pipeline';
+} from '../backend/src/application';
 import type {
   LlmRunner,
   Plan,
@@ -20,7 +20,7 @@ import type {
   RunAgentOptions,
   RunAgentResult,
   Workspace,
-} from '../core/types';
+} from '../backend/src/domain/types';
 
 const tempDirs: string[] = [];
 

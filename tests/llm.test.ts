@@ -12,8 +12,8 @@ import {
   isTransientProviderError,
   resolveEffort,
   resolveModel,
-} from "../core/llm";
-import type { ModelCatalogEntry } from "../core/types";
+} from "../backend/src/modules/llm";
+import type { ModelCatalogEntry } from "../backend/src/domain/types";
 
 describe("core/llm model resolution (3-level priority)", () => {
   test("Level 1 (fallback): uses agents/*.md defaultModel when no settings or override exist", () => {

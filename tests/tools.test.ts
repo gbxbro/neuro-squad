@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadSkills } from '../core/loader';
+import { loadSkills } from '../backend/src/modules/instructions';
 import {
   createAgentTools,
   executeListFiles,
@@ -20,7 +20,7 @@ import {
   executeWriteFile,
   resolveSafePath,
   truncate,
-} from '../core/tools';
+} from '../backend/src/modules/workspace';
 
 const tempDirs: string[] = [];
 

@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  root: resolve(import.meta.dirname, "web"),
+  root: resolve(import.meta.dirname, "frontend"),
   plugins: [react()],
   server: {
     port: 5173,
@@ -15,7 +15,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: resolve(import.meta.dirname, "web/dist"),
+    outDir: resolve(import.meta.dirname, "frontend/dist"),
     emptyOutDir: true,
   },
 });

@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRunStore } from "../core/db";
-import { calculateCost, getProviderStatuses, resolveModel } from "../core/llm";
-import { detectDeterministicRepoProfile, OrchestratorEventBus } from "../core/pipeline";
-import { RunManager } from "../core/run-manager";
-import { createApp } from "../core/server";
-import type { LlmRunner, Plan, RepoProfile, Review, RunAgentOptions, RunAgentResult, RunRecord, Workspace } from "../core/types";
+import { createRunStore } from "../backend/src/modules/storage";
+import { calculateCost, getProviderStatuses, resolveModel } from "../backend/src/modules/llm";
+import { detectDeterministicRepoProfile, OrchestratorEventBus } from "../backend/src/application";
+import { RunManager } from "../backend/src/application";
+import { createApp } from "../backend/src/app";
+import type { LlmRunner, Plan, RepoProfile, Review, RunAgentOptions, RunAgentResult, RunRecord, Workspace } from "../backend/src/domain/types";
 
 const tempDirs: string[] = [];
 

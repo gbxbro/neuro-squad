@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorkspace, runQualityGate, Semaphore } from '../core/gate';
-import { getDiff, prepareWorktree, removeWorktree } from '../core/git';
+import { createWorkspace, runQualityGate, Semaphore } from '../backend/src/modules/workspace';
+import { getDiff, prepareWorktree, removeWorktree } from '../backend/src/modules/workspace';
 
 const tempDirs: string[] = [];
 

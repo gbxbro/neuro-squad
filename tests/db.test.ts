@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRunStore, openDatabase } from "../core/db";
+import { createRunStore, openDatabase } from "../backend/src/modules/storage";
 
 const tempDirs: string[] = [];
 
