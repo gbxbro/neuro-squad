@@ -1,4 +1,4 @@
-import type { ModeConfig, ModeId, StageName } from '../../../core/modes';
+import type { ModeConfig, ModeId, StageName } from "../../../core/modes";
 import type {
   AnalyticsSummary,
   LimitsConfig,
@@ -15,7 +15,7 @@ import type {
   RunRecord,
   RunStatus,
   StageRunRecord,
-} from '../../../core/types';
+} from "../../../core/types";
 
 export interface RunArtifactsResponse {
   repoProfile: RepoProfile | null;
@@ -47,15 +47,28 @@ export interface InstructionsListResponse {
   agents: Array<{
     id: string;
     defaultModel: string;
-    access: 'read-only' | 'full';
+    access: "read-only" | "full";
     maxSteps: number;
     pinnedSkills: string[];
   }>;
   skills: Array<{
     id: string;
     description: string;
-    source: 'builtin' | 'repo';
+    source: "builtin" | "repo";
   }>;
+}
+
+export interface InstructionDocumentResponse {
+  type: "agents" | "skills";
+  id: string;
+  frontmatter: Record<string, unknown>;
+  content: string;
+  raw: string;
+}
+
+export interface ProviderCheckEntry extends ProviderStatus {
+  checkedAt: string;
+  message: string;
 }
 
 export interface CreateRunPayload {
@@ -70,7 +83,7 @@ export interface CreateRunPayload {
 }
 
 export interface ApproveRunPayload {
-  action?: 'approve' | 'revise';
+  action?: "approve" | "revise";
   plan?: Plan;
   feedback?: string;
   answers?: Record<string, string>;
@@ -80,7 +93,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       ...(init?.headers ?? {}),
     },
   });
@@ -100,92 +113,110 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getModes: () => apiFetch<{ modes: ModeConfig[] }>('/api/modes'),
+  getModes: () => apiFetch<{ modes: ModeConfig[] }>("/api/modes"),
 
   listRuns: (params?: { mode?: ModeId; status?: RunStatus; repoPath?: string; limit?: number }) => {
     const search = new URLSearchParams();
-    if (params?.mode) search.set('mode', params.mode);
-    if (params?.status) search.set('status', params.status);
-    if (params?.repoPath) search.set('repoPath', params.repoPath);
-    if (params?.limit) search.set('limit', String(params.limit));
+    if (params?.mode) search.set("mode", params.mode);
+    if (params?.status) search.set("status", params.status);
+    if (params?.repoPath) search.set("repoPath", params.repoPath);
+    if (params?.limit) search.set("limit", String(params.limit));
     const qs = search.toString();
-    return apiFetch<{ runs: RunRecord[]; activeRunIds: string[] }>(
-      `/api/runs${qs ? `?${qs}` : ''}`,
-    );
+    return apiFetch<{ runs: RunRecord[]; activeRunIds: string[] }>(`/api/runs${qs ? `?${qs}` : ""}`);
   },
 
   getRun: (runId: string) => apiFetch<RunDetailResponse>(`/api/runs/${encodeURIComponent(runId)}`),
 
   createRun: (payload: CreateRunPayload) =>
-    apiFetch<{ run: RunRecord }>('/api/runs', {
-      method: 'POST',
+    apiFetch<{ run: RunRecord }>("/api/runs", {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
 
   stopRun: (runId: string) =>
     apiFetch<{ run: RunRecord }>(`/api/runs/${encodeURIComponent(runId)}/stop`, {
-      method: 'POST',
+      method: "POST",
     }),
 
   approveRun: (runId: string, payload: ApproveRunPayload) =>
     apiFetch<{ run: RunRecord }>(`/api/runs/${encodeURIComponent(runId)}/approve`, {
-      method: 'POST',
+      method: "POST",
       body: JSON.stringify(payload),
     }),
 
   handoffRun: (runId: string) =>
     apiFetch<{ run: RunRecord }>(`/api/runs/${encodeURIComponent(runId)}/handoff`, {
-      method: 'POST',
+      method: "POST",
       body: JSON.stringify({}),
     }),
 
   completeRun: (runId: string, outcomeRating?: OutcomeRating) =>
     apiFetch<{ run: RunRecord }>(`/api/runs/${encodeURIComponent(runId)}/complete`, {
-      method: 'POST',
+      method: "POST",
       body: JSON.stringify(outcomeRating ? { outcomeRating } : {}),
     }),
 
-  getSettings: () => apiFetch<SettingsResponse>('/api/settings'),
+  getSettings: () => apiFetch<SettingsResponse>("/api/settings"),
 
   updateSettings: (payload: Partial<SettingsResponse>) =>
-    apiFetch<SettingsResponse>('/api/settings', {
-      method: 'PUT',
+    apiFetch<SettingsResponse>("/api/settings", {
+      method: "PUT",
       body: JSON.stringify(payload),
     }),
 
-  getProviderStatuses: () => apiFetch<{ providers: ProviderStatus[] }>('/api/providers/status'),
+  getProviderStatuses: () => apiFetch<{ providers: ProviderStatus[] }>("/api/providers/status"),
+
+  checkProviders: () =>
+    apiFetch<{ providers: ProviderCheckEntry[]; checkedAt: string }>("/api/providers/check", {
+      method: "POST",
+    }),
 
   getInstructions: (repoPath?: string) => {
-    const qs = repoPath ? `?repoPath=${encodeURIComponent(repoPath)}` : '';
+    const qs = repoPath ? `?repoPath=${encodeURIComponent(repoPath)}` : "";
     return apiFetch<InstructionsListResponse>(`/api/instructions${qs}`);
   },
 
+  getInstruction: (type: "agents" | "skills", id: string) =>
+    apiFetch<InstructionDocumentResponse>(`/api/instructions/${encodeURIComponent(type)}/${encodeURIComponent(id)}`),
+
+  saveInstruction: (type: "agents" | "skills", id: string, raw: string) =>
+    apiFetch<InstructionDocumentResponse>(`/api/instructions/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ raw }),
+    }),
+
   getAnalytics: (params?: { mode?: ModeId; repoPath?: string }) => {
     const search = new URLSearchParams();
-    if (params?.mode) search.set('mode', params.mode);
-    if (params?.repoPath) search.set('repoPath', params.repoPath);
+    if (params?.mode) search.set("mode", params.mode);
+    if (params?.repoPath) search.set("repoPath", params.repoPath);
     const qs = search.toString();
-    return apiFetch<AnalyticsSummary>(`/api/analytics${qs ? `?${qs}` : ''}`);
+    return apiFetch<AnalyticsSummary>(`/api/analytics${qs ? `?${qs}` : ""}`);
   },
 };
 
 export const STAGE_LABELS: Record<StageName, string> = {
-  scout: 'Разведка',
-  researcher: 'Исследование',
-  planner: 'Планирование',
-  hitl: 'Ждёт апрува',
-  coder: 'Разработка',
-  gate: 'Тестирование',
-  reviewer: 'Ревью',
+  scout: "Разведка",
+  researcher: "Исследование",
+  planner: "Планирование",
+  hitl: "Ждёт апрува",
+  coder: "Разработка",
+  gate: "Тестирование",
+  reviewer: "Ревью",
 };
 
 export const STATUS_LABELS: Record<RunStatus, string> = {
-  running: 'Выполняется',
-  waiting_hitl: 'Ждёт апрува',
-  ready: 'Готово к проверке',
-  done: 'Готово',
-  failed: 'Ошибка',
-  stopped: 'Остановлено',
+  running: "Выполняется",
+  waiting_hitl: "Ждёт апрува",
+  ready: "Готово к проверке",
+  done: "Готово",
+  failed: "Ошибка",
+  stopped: "Остановлено",
+};
+
+export const OUTCOME_LABELS: Record<OutcomeRating, string> = {
+  accepted_as_is: "Принято как есть",
+  edited: "С правками",
+  rejected: "Отклонено",
 };
 
 export function formatDuration(ms: number): string {
@@ -193,20 +224,17 @@ export function formatDuration(ms: number): string {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   if (mins === 0) return `${secs}с`;
-  return `${mins}м ${secs.toString().padStart(2, '0')}с`;
+  return `${mins}м ${secs.toString().padStart(2, "0")}с`;
 }
 
 export function formatUsd(cost: number): string {
-  if (cost === 0) return '$0.00';
+  if (cost === 0) return "$0.00";
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
   return `$${cost.toFixed(3)}`;
 }
 
-export function getRunStageBadgeText(
-  status: RunStatus,
-  currentStage: StageName | null,
-): string {
-  if (status === 'waiting_hitl') return 'Ждёт апрува';
-  if (status === 'running' && currentStage) return STAGE_LABELS[currentStage];
+export function getRunStageBadgeText(status: RunStatus, currentStage: StageName | null): string {
+  if (status === "waiting_hitl") return "Ждёт апрува";
+  if (status === "running" && currentStage) return STAGE_LABELS[currentStage];
   return STATUS_LABELS[status];
 }

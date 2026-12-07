@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 import {
   AGENT_ROLES,
   MODE_IDS,
@@ -9,7 +9,7 @@ import {
   type ModeHandoff,
   type ModeId,
   type StageName,
-} from './modes';
+} from "./modes";
 
 export type { AccessBadge, AgentRole, ModeConfig, ModeHandoff, ModeId, StageName };
 
@@ -21,40 +21,27 @@ export const ModeIdSchema = z.enum(MODE_IDS);
 export const AgentRoleSchema = z.enum(AGENT_ROLES);
 export const StageNameSchema = z.enum(STAGE_NAMES);
 
-export const RUN_STATUSES = [
-  'running',
-  'waiting_hitl',
-  'ready',
-  'done',
-  'failed',
-  'stopped',
-] as const;
+export const RUN_STATUSES = ["running", "waiting_hitl", "ready", "done", "failed", "stopped"] as const;
 export const RunStatusSchema = z.enum(RUN_STATUSES);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
-export const OUTCOME_RATINGS = ['accepted_as_is', 'edited', 'rejected'] as const;
+export const OUTCOME_RATINGS = ["accepted_as_is", "edited", "rejected"] as const;
 export const OutcomeRatingSchema = z.enum(OUTCOME_RATINGS);
 export type OutcomeRating = z.infer<typeof OutcomeRatingSchema>;
 
-export const PROVIDER_IDS = ['anthropic', 'openai', 'google', 'openai-compatible'] as const;
+export const PROVIDER_IDS = ["anthropic", "openai", "google", "openai-compatible"] as const;
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
-export const PRESET_NAMES = ['economy', 'balanced', 'maximum'] as const;
+export const PRESET_NAMES = ["economy", "balanced", "maximum"] as const;
 export const PresetNameSchema = z.enum(PRESET_NAMES);
 export type PresetName = z.infer<typeof PresetNameSchema>;
 
-export const SETTING_KEYS = [
-  'model_catalog',
-  'model_presets',
-  'role_defaults',
-  'repos',
-  'limits',
-] as const;
+export const SETTING_KEYS = ["model_catalog", "model_presets", "role_defaults", "repos", "limits"] as const;
 export const SettingKeySchema = z.enum(SETTING_KEYS);
 export type SettingKey = z.infer<typeof SettingKeySchema>;
 
-export const AGENT_ACCESS_LEVELS = ['read-only', 'full'] as const;
+export const AGENT_ACCESS_LEVELS = ["read-only", "full"] as const;
 export const AgentAccessSchema = z.enum(AGENT_ACCESS_LEVELS);
 export type AgentAccess = z.infer<typeof AgentAccessSchema>;
 
@@ -77,7 +64,7 @@ export const GateCommandsSchema = z.object({
 export type GateCommands = z.infer<typeof GateCommandsSchema>;
 
 export const RepoProfileSchema = z.object({
-  packageManager: z.enum(['bun', 'pnpm', 'yarn', 'npm', 'unknown']),
+  packageManager: z.enum(["bun", "pnpm", "yarn", "npm", "unknown"]),
   stack: z.array(z.string()),
   gateCommands: GateCommandsSchema,
   instructionFiles: z.array(z.string()),
@@ -104,7 +91,7 @@ export const ClarificationQuestionSchema = z.object({
 export type ClarificationQuestion = z.infer<typeof ClarificationQuestionSchema>;
 
 export const PlanReadySchema = z.object({
-  status: z.literal('ready'),
+  status: z.literal("ready"),
   summary: z.string().min(1),
   steps: z.array(PlanStepSchema).min(1),
   docsToRead: z.array(z.string()).default([]),
@@ -113,19 +100,16 @@ export const PlanReadySchema = z.object({
 });
 
 export const PlanNeedsClarificationSchema = z.object({
-  status: z.literal('needs_clarification'),
+  status: z.literal("needs_clarification"),
   summary: z.string().min(1),
   questions: z.array(ClarificationQuestionSchema).min(1),
 });
 
-export const PlanSchema = z.discriminatedUnion('status', [
-  PlanReadySchema,
-  PlanNeedsClarificationSchema,
-]);
+export const PlanSchema = z.discriminatedUnion("status", [PlanReadySchema, PlanNeedsClarificationSchema]);
 export type Plan = z.infer<typeof PlanSchema>;
 
 export const ReviewIssueSchema = z.object({
-  severity: z.enum(['blocker', 'major', 'minor', 'nit']),
+  severity: z.enum(["blocker", "major", "minor", "nit"]),
   file: z.string().optional(),
   line: z.number().int().positive().optional(),
   message: z.string().min(1),
@@ -167,7 +151,7 @@ export type SkillFrontmatter = z.infer<typeof SkillFrontmatterSchema>;
 export interface SkillDefinition extends SkillFrontmatter {
   content: string;
   filePath: string;
-  source: 'builtin' | 'repo';
+  source: "builtin" | "repo";
 }
 
 // ---------------------------------------------------------------------------
@@ -234,9 +218,9 @@ export const SummaryEventSchema = z.object({
 });
 export type SummaryEvent = z.infer<typeof SummaryEventSchema>;
 
-export const RunStreamEventSchema = z.discriminatedUnion('type', [
+export const RunStreamEventSchema = z.discriminatedUnion("type", [
   z.object({
-    type: z.literal('stage_start'),
+    type: z.literal("stage_start"),
     runId: z.string().min(1),
     stage: StageNameSchema,
     attempt: z.number().int().positive(),
@@ -244,7 +228,7 @@ export const RunStreamEventSchema = z.discriminatedUnion('type', [
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('stage_end'),
+    type: z.literal("stage_end"),
     runId: z.string().min(1),
     stage: StageNameSchema,
     attempt: z.number().int().positive(),
@@ -254,21 +238,21 @@ export const RunStreamEventSchema = z.discriminatedUnion('type', [
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('text_delta'),
+    type: z.literal("text_delta"),
     runId: z.string().min(1),
     stage: StageNameSchema,
     text: z.string(),
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('reasoning_delta'),
+    type: z.literal("reasoning_delta"),
     runId: z.string().min(1),
     stage: StageNameSchema,
     text: z.string(),
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('tool_call'),
+    type: z.literal("tool_call"),
     runId: z.string().min(1),
     stage: StageNameSchema,
     toolName: z.string().min(1),
@@ -277,7 +261,7 @@ export const RunStreamEventSchema = z.discriminatedUnion('type', [
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('tool_result'),
+    type: z.literal("tool_result"),
     runId: z.string().min(1),
     stage: StageNameSchema,
     toolName: z.string().min(1),
@@ -287,28 +271,28 @@ export const RunStreamEventSchema = z.discriminatedUnion('type', [
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('gate_output'),
+    type: z.literal("gate_output"),
     runId: z.string().min(1),
     command: z.string().min(1),
-    stream: z.enum(['stdout', 'stderr']),
+    stream: z.enum(["stdout", "stderr"]),
     chunk: z.string(),
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('hitl_waiting'),
+    type: z.literal("hitl_waiting"),
     runId: z.string().min(1),
     plan: PlanSchema,
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('run_status'),
+    type: z.literal("run_status"),
     runId: z.string().min(1),
     status: RunStatusSchema,
     message: z.string().optional(),
     ts: z.string().min(1),
   }),
   z.object({
-    type: z.literal('error'),
+    type: z.literal("error"),
     runId: z.string().min(1),
     stage: StageNameSchema.optional(),
     message: z.string().min(1),
@@ -414,13 +398,29 @@ export interface ModelAnalyticsEntry {
   firstPassEligible: number;
   firstPassRate: number;
   totalCostUsd: number;
+  avgCostUsd: number;
   avgDurationMs: number;
+  ratedRuns: number;
+  acceptedAsIsRate: number;
 }
 
 export interface StageDurationStat {
   stage: StageName;
   count: number;
   avgDurationMs: number;
+}
+
+export interface DailyClosedStat {
+  date: string;
+  closed: number;
+  totalCostUsd: number;
+}
+
+export interface OutcomeCostStat {
+  outcome: OutcomeRating;
+  count: number;
+  avgCostUsd: number;
+  totalCostUsd: number;
 }
 
 export interface AnalyticsSummary {
@@ -431,6 +431,8 @@ export interface AnalyticsSummary {
   acceptedAsIsRate: number;
   models: ModelAnalyticsEntry[];
   stageDurations: StageDurationStat[];
+  dailyClosed: DailyClosedStat[];
+  costByOutcome: OutcomeCostStat[];
 }
 
 // ---------------------------------------------------------------------------
@@ -457,7 +459,7 @@ export interface RunStore {
 }
 
 /** Model resolution input & output */
-export type ModelResolutionSource = 'run_override' | 'user_settings' | 'agent_default';
+export type ModelResolutionSource = "run_override" | "user_settings" | "agent_default";
 
 export interface ResolveModelParams {
   role: AgentRole;
@@ -505,12 +507,7 @@ export interface RunAgentResult<TOutput = string> {
 /** Contract 2: LLM execution & model routing (implemented by core/llm.ts) */
 export interface LlmRunner {
   resolveModel(params: ResolveModelParams): ResolvedModel;
-  calculateCost(
-    modelId: string,
-    inputTokens: number,
-    outputTokens: number,
-    catalog?: ModelCatalogEntry[],
-  ): number;
+  calculateCost(modelId: string, inputTokens: number, outputTokens: number, catalog?: ModelCatalogEntry[]): number;
   runAgent<TOutput = string>(options: RunAgentOptions<TOutput>): Promise<RunAgentResult<TOutput>>;
   getProviderStatuses(): ProviderStatus[];
 }
@@ -546,7 +543,7 @@ export interface Workspace {
     cwd: string;
     commands: GateCommands;
     signal?: AbortSignal;
-    onOutput?: (command: string, stream: 'stdout' | 'stderr', chunk: string) => void;
+    onOutput?: (command: string, stream: "stdout" | "stderr", chunk: string) => void;
   }): Promise<QualityGateResult>;
 }
 

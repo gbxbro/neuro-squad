@@ -1,23 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Hono } from 'hono';
-import { streamSSE } from 'hono/streaming';
-import { z } from 'zod';
-import { createRunStore, DEFAULT_DB_PATH } from './db';
-import { createWorkspace } from './gate';
-import { createLlmRunner, DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_PRESETS } from './llm';
-import {
-  DEFAULT_AGENTS_DIR,
-  DEFAULT_SKILLS_DIR,
-  loadAgents,
-  loadSkills,
-  parseMarkdownFrontmatter,
-} from './loader';
-import { MODE_LIST } from './modes';
-import { DEFAULT_RUNS_ROOT, OrchestratorEventBus } from './pipeline';
-import { RunManager, RunManagerError } from './run-manager';
-import { resolveSafePath } from './tools';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import { createRunStore, DEFAULT_DB_PATH } from "./db";
+import { createWorkspace } from "./gate";
+import { createLlmRunner, DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_PRESETS } from "./llm";
+import { DEFAULT_AGENTS_DIR, DEFAULT_SKILLS_DIR, loadAgents, loadSkills, parseMarkdownFrontmatter } from "./loader";
+import { MODE_LIST } from "./modes";
+import { DEFAULT_RUNS_ROOT, OrchestratorEventBus } from "./pipeline";
+import { RunManager, RunManagerError } from "./run-manager";
+import { resolveSafePath } from "./tools";
 import {
   AgentFrontmatterSchema,
   LimitsConfigSchema,
@@ -41,10 +35,10 @@ import {
   type RunStore,
   type RunStreamEvent,
   type Workspace,
-} from './types';
+} from "./types";
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_WEB_DIST_DIR = resolve(MODULE_DIR, '..', 'web', 'dist');
+export const DEFAULT_WEB_DIST_DIR = resolve(MODULE_DIR, "..", "web", "dist");
 
 // ---------------------------------------------------------------------------
 // Request Validation Schemas
@@ -65,7 +59,7 @@ const CreateRunBodySchema = z.object({
 
 const ApproveRunBodySchema = z
   .object({
-    action: z.enum(['approve', 'revise']).optional(),
+    action: z.enum(["approve", "revise"]).optional(),
     plan: PlanSchema.optional(),
     feedback: z.string().optional(),
     answers: z.record(z.string(), z.string()).optional(),
@@ -103,7 +97,7 @@ const UpdateInstructionBodySchema = z.object({
   raw: z.string().min(1),
 });
 
-const InstructionTypeSchema = z.enum(['agents', 'skills']);
+const InstructionTypeSchema = z.enum(["agents", "skills"]);
 const SAFE_INSTRUCTION_ID = /^[a-zA-Z0-9._-]+$/;
 
 // ---------------------------------------------------------------------------
@@ -123,17 +117,15 @@ export interface ServerDeps {
 }
 
 function formatZodError(err: z.ZodError): string {
-  return err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ');
+  return err.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
 }
 
 function buildSettingsResponse(store: RunStore) {
-  const catalog =
-    store.getSetting<ModelCatalogEntry[]>('model_catalog') ?? [...DEFAULT_MODEL_CATALOG];
-  const presets =
-    store.getSetting<ModelPreset[]>('model_presets') ?? [...DEFAULT_MODEL_PRESETS];
-  const roleDefaults = store.getSetting<RoleModelMap>('role_defaults') ?? {};
-  const repos = store.getSetting<RepoEntry[]>('repos') ?? [];
-  const limits = LimitsConfigSchema.parse(store.getSetting('limits') ?? {});
+  const catalog = store.getSetting<ModelCatalogEntry[]>("model_catalog") ?? [...DEFAULT_MODEL_CATALOG];
+  const presets = store.getSetting<ModelPreset[]>("model_presets") ?? [...DEFAULT_MODEL_PRESETS];
+  const roleDefaults = store.getSetting<RoleModelMap>("role_defaults") ?? {};
+  const repos = store.getSetting<RepoEntry[]>("repos") ?? [];
+  const limits = LimitsConfigSchema.parse(store.getSetting("limits") ?? {});
 
   return {
     model_catalog: catalog,
@@ -167,19 +159,19 @@ export function createApp(deps: ServerDeps): Hono {
   // Health & Modes
   // -------------------------------------------------------------------------
 
-  app.get('/api/health', (c) => c.json({ ok: true }));
+  app.get("/api/health", (c) => c.json({ ok: true }));
 
-  app.get('/api/modes', (c) => c.json({ modes: MODE_LIST }));
+  app.get("/api/modes", (c) => c.json({ modes: MODE_LIST }));
 
   // -------------------------------------------------------------------------
   // Runs CRUD & Lifecycle
   // -------------------------------------------------------------------------
 
-  app.get('/api/runs', (c) => {
-    const modeParam = c.req.query('mode');
-    const statusParam = c.req.query('status');
-    const repoPath = c.req.query('repoPath') || undefined;
-    const limitParam = c.req.query('limit');
+  app.get("/api/runs", (c) => {
+    const modeParam = c.req.query("mode");
+    const statusParam = c.req.query("status");
+    const repoPath = c.req.query("repoPath") || undefined;
+    const limitParam = c.req.query("limit");
 
     const mode = modeParam ? ModeIdSchema.parse(modeParam) : undefined;
     const status = statusParam ? RunStatusSchema.parse(statusParam) : undefined;
@@ -198,8 +190,8 @@ export function createApp(deps: ServerDeps): Hono {
     });
   });
 
-  app.get('/api/runs/:id', (c) => {
-    const id = c.req.param('id');
+  app.get("/api/runs/:id", (c) => {
+    const id = c.req.param("id");
     const run = deps.store.getRun(id);
     if (!run) {
       return c.json({ error: `Run not found: ${id}` }, 404);
@@ -213,7 +205,7 @@ export function createApp(deps: ServerDeps): Hono {
     });
   });
 
-  app.post('/api/runs', async (c) => {
+  app.post("/api/runs", async (c) => {
     const raw = await c.req.json();
     const body = CreateRunBodySchema.parse(raw);
 
@@ -233,8 +225,8 @@ export function createApp(deps: ServerDeps): Hono {
     return c.json({ run }, 201);
   });
 
-  app.post('/api/runs/:id/stop', (c) => {
-    const id = c.req.param('id');
+  app.post("/api/runs/:id/stop", (c) => {
+    const id = c.req.param("id");
     const run = deps.runManager.stopRun(id);
     if (!run) {
       return c.json({ error: `Run not found: ${id}` }, 404);
@@ -242,8 +234,8 @@ export function createApp(deps: ServerDeps): Hono {
     return c.json({ run });
   });
 
-  app.post('/api/runs/:id/approve', async (c) => {
-    const id = c.req.param('id');
+  app.post("/api/runs/:id/approve", async (c) => {
+    const id = c.req.param("id");
     let raw: unknown = {};
     try {
       const text = await c.req.text();
@@ -251,7 +243,7 @@ export function createApp(deps: ServerDeps): Hono {
         raw = JSON.parse(text);
       }
     } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
+      return c.json({ error: "Invalid JSON body" }, 400);
     }
 
     const body = ApproveRunBodySchema.parse(raw);
@@ -259,8 +251,8 @@ export function createApp(deps: ServerDeps): Hono {
     return c.json({ run });
   });
 
-  app.post('/api/runs/:id/handoff', async (c) => {
-    const id = c.req.param('id');
+  app.post("/api/runs/:id/handoff", async (c) => {
+    const id = c.req.param("id");
     let raw: unknown = {};
     try {
       const text = await c.req.text();
@@ -268,7 +260,7 @@ export function createApp(deps: ServerDeps): Hono {
         raw = JSON.parse(text);
       }
     } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
+      return c.json({ error: "Invalid JSON body" }, 400);
     }
 
     const body = HandoffRunBodySchema.parse(raw);
@@ -276,8 +268,8 @@ export function createApp(deps: ServerDeps): Hono {
     return c.json({ run }, 201);
   });
 
-  app.post('/api/runs/:id/complete', async (c) => {
-    const id = c.req.param('id');
+  app.post("/api/runs/:id/complete", async (c) => {
+    const id = c.req.param("id");
     let raw: unknown = {};
     try {
       const text = await c.req.text();
@@ -285,7 +277,7 @@ export function createApp(deps: ServerDeps): Hono {
         raw = JSON.parse(text);
       }
     } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
+      return c.json({ error: "Invalid JSON body" }, 400);
     }
 
     const body = CompleteRunBodySchema.parse(raw);
@@ -301,9 +293,9 @@ export function createApp(deps: ServerDeps): Hono {
   // -------------------------------------------------------------------------
 
   // Channel 1: Lightweight global summary stream for sidebar status badges
-  app.get('/api/events/summary', (c) => {
-    c.header('Cache-Control', 'no-cache');
-    c.header('X-Accel-Buffering', 'no');
+  app.get("/api/events/summary", (c) => {
+    c.header("Cache-Control", "no-cache");
+    c.header("X-Accel-Buffering", "no");
 
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -324,16 +316,16 @@ export function createApp(deps: ServerDeps): Hono {
       };
 
       const unsubscribe = deps.eventBus.subscribeSummary((summaryEvent) => {
-        enqueue('summary', summaryEvent);
+        enqueue("summary", summaryEvent);
       });
 
       // Emit current snapshots immediately on connect
       for (const snapshot of deps.runManager.getActiveSummaries()) {
-        enqueue('summary', snapshot);
+        enqueue("summary", snapshot);
       }
 
       const heartbeat = setInterval(() => {
-        enqueue('ping', { ts: new Date().toISOString() });
+        enqueue("ping", { ts: new Date().toISOString() });
       }, heartbeatMs);
 
       await new Promise<void>((resolveAbort) => {
@@ -348,15 +340,15 @@ export function createApp(deps: ServerDeps): Hono {
   });
 
   // Channel 2: Detailed per-run stream (replays trace.jsonl first, then streams live)
-  app.get('/api/runs/:id/stream', (c) => {
-    const runId = c.req.param('id');
+  app.get("/api/runs/:id/stream", (c) => {
+    const runId = c.req.param("id");
     const run = deps.store.getRun(runId);
     if (!run) {
       return c.json({ error: `Run not found: ${runId}` }, 404);
     }
 
-    c.header('Cache-Control', 'no-cache');
-    c.header('X-Accel-Buffering', 'no');
+    c.header("Cache-Control", "no-cache");
+    c.header("X-Accel-Buffering", "no");
 
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -408,7 +400,7 @@ export function createApp(deps: ServerDeps): Hono {
         writeQueue = writeQueue
           .then(() =>
             stream.writeSSE({
-              event: 'ping',
+              event: "ping",
               data: JSON.stringify({ ts: new Date().toISOString() }),
             }),
           )
@@ -432,47 +424,61 @@ export function createApp(deps: ServerDeps): Hono {
   // Analytics, Settings, Providers, Instructions Editor
   // -------------------------------------------------------------------------
 
-  app.get('/api/analytics', (c) => {
-    const modeParam = c.req.query('mode');
-    const repoPath = c.req.query('repoPath') || undefined;
+  app.get("/api/analytics", (c) => {
+    const modeParam = c.req.query("mode");
+    const repoPath = c.req.query("repoPath") || undefined;
     const mode = modeParam ? ModeIdSchema.parse(modeParam) : undefined;
     return c.json(deps.store.getAnalytics({ mode, repoPath }));
   });
 
-  app.get('/api/settings', (c) => {
+  app.get("/api/settings", (c) => {
     return c.json(buildSettingsResponse(deps.store));
   });
 
-  app.put('/api/settings', async (c) => {
+  app.put("/api/settings", async (c) => {
     const raw = await c.req.json();
     const body = UpdateSettingsBodySchema.parse(raw);
 
     if (body.model_catalog !== undefined) {
-      deps.store.setSetting('model_catalog', body.model_catalog);
+      deps.store.setSetting("model_catalog", body.model_catalog);
     }
     if (body.model_presets !== undefined) {
-      deps.store.setSetting('model_presets', body.model_presets);
+      deps.store.setSetting("model_presets", body.model_presets);
     }
     if (body.role_defaults !== undefined) {
-      deps.store.setSetting('role_defaults', body.role_defaults);
+      deps.store.setSetting("role_defaults", body.role_defaults);
     }
     if (body.repos !== undefined) {
-      deps.store.setSetting('repos', body.repos);
+      deps.store.setSetting("repos", body.repos);
     }
     if (body.limits !== undefined) {
-      const current = LimitsConfigSchema.parse(deps.store.getSetting('limits') ?? {});
-      deps.store.setSetting('limits', LimitsConfigSchema.parse({ ...current, ...body.limits }));
+      const current = LimitsConfigSchema.parse(deps.store.getSetting("limits") ?? {});
+      deps.store.setSetting("limits", LimitsConfigSchema.parse({ ...current, ...body.limits }));
     }
 
     return c.json(buildSettingsResponse(deps.store));
   });
 
-  app.get('/api/providers/status', (c) => {
+  app.get("/api/providers/status", (c) => {
     return c.json({ providers: deps.llm.getProviderStatuses() });
   });
 
-  app.get('/api/instructions', (c) => {
-    const repoPath = c.req.query('repoPath') || undefined;
+  app.post("/api/providers/check", (c) => {
+    const checkedAt = new Date().toISOString();
+    const providers = deps.llm.getProviderStatuses().map((p) => ({
+      ...p,
+      checkedAt,
+      message: p.configured
+        ? p.provider === "openai-compatible"
+          ? `Endpoint configured (${p.baseUrl})`
+          : `API key detected (${p.maskedKey})`
+        : "Not configured in .env",
+    }));
+    return c.json({ providers, checkedAt });
+  });
+
+  app.get("/api/instructions", (c) => {
+    const repoPath = c.req.query("repoPath") || undefined;
     const agents = Array.from(loadAgents(agentsDir).values()).map((a) => ({
       id: a.id,
       defaultModel: a.defaultModel,
@@ -480,64 +486,53 @@ export function createApp(deps: ServerDeps): Hono {
       maxSteps: a.maxSteps,
       pinnedSkills: a.pinnedSkills,
     }));
-    const skills = Array.from(loadSkills({ builtinDir: skillsDir, repoPath }).values()).map(
-      (s) => ({
-        id: s.id,
-        description: s.description,
-        source: s.source,
-      }),
-    );
+    const skills = Array.from(loadSkills({ builtinDir: skillsDir, repoPath }).values()).map((s) => ({
+      id: s.id,
+      description: s.description,
+      source: s.source,
+    }));
     return c.json({ agents, skills });
   });
 
-  app.get('/api/instructions/:type/:id', (c) => {
-    const type = InstructionTypeSchema.parse(c.req.param('type'));
-    const id = c.req.param('id');
+  app.get("/api/instructions/:type/:id", (c) => {
+    const type = InstructionTypeSchema.parse(c.req.param("type"));
+    const id = c.req.param("id");
     if (!SAFE_INSTRUCTION_ID.test(id)) {
       return c.json({ error: `Invalid instruction id: ${id}` }, 400);
     }
 
-    const baseDir = type === 'agents' ? agentsDir : skillsDir;
+    const baseDir = type === "agents" ? agentsDir : skillsDir;
     const filePath = resolveSafePath(baseDir, `${id}.md`);
     if (!existsSync(filePath)) {
       return c.json({ error: `Instruction not found: ${type}/${id}` }, 404);
     }
 
-    const raw = readFileSync(filePath, 'utf8');
+    const raw = readFileSync(filePath, "utf8");
     const { data, content } = parseMarkdownFrontmatter(raw, filePath);
-    const frontmatter =
-      type === 'agents'
-        ? AgentFrontmatterSchema.parse(data)
-        : SkillFrontmatterSchema.parse(data);
+    const frontmatter = type === "agents" ? AgentFrontmatterSchema.parse(data) : SkillFrontmatterSchema.parse(data);
 
     return c.json({ type, id, frontmatter, content, raw });
   });
 
-  app.put('/api/instructions/:type/:id', async (c) => {
-    const type = InstructionTypeSchema.parse(c.req.param('type'));
-    const id = c.req.param('id');
+  app.put("/api/instructions/:type/:id", async (c) => {
+    const type = InstructionTypeSchema.parse(c.req.param("type"));
+    const id = c.req.param("id");
     if (!SAFE_INSTRUCTION_ID.test(id)) {
       return c.json({ error: `Invalid instruction id: ${id}` }, 400);
     }
 
     const body = UpdateInstructionBodySchema.parse(await c.req.json());
     const { data, content } = parseMarkdownFrontmatter(body.raw);
-    const frontmatter =
-      type === 'agents'
-        ? AgentFrontmatterSchema.parse(data)
-        : SkillFrontmatterSchema.parse(data);
+    const frontmatter = type === "agents" ? AgentFrontmatterSchema.parse(data) : SkillFrontmatterSchema.parse(data);
 
     if (frontmatter.id !== id) {
-      return c.json(
-        { error: `Frontmatter id "${frontmatter.id}" must match route id "${id}"` },
-        400,
-      );
+      return c.json({ error: `Frontmatter id "${frontmatter.id}" must match route id "${id}"` }, 400);
     }
 
-    const baseDir = type === 'agents' ? agentsDir : skillsDir;
+    const baseDir = type === "agents" ? agentsDir : skillsDir;
     mkdirSync(baseDir, { recursive: true });
     const filePath = resolveSafePath(baseDir, `${id}.md`);
-    writeFileSync(filePath, body.raw, 'utf8');
+    writeFileSync(filePath, body.raw, "utf8");
 
     return c.json({ type, id, frontmatter, content, raw: body.raw });
   });
@@ -546,33 +541,33 @@ export function createApp(deps: ServerDeps): Hono {
   // Production Static Assets (`web/dist`) + SPA Fallback
   // -------------------------------------------------------------------------
 
-  app.get('*', (c) => {
-    if (c.req.path.startsWith('/api/')) {
-      return c.json({ error: 'Not found' }, 404);
+  app.get("*", (c) => {
+    if (c.req.path.startsWith("/api/")) {
+      return c.json({ error: "Not found" }, 404);
     }
 
     if (!existsSync(webDistDir)) {
-      return c.text('Orchestrator API is running. Build web UI with `bun run build:web`.', 200);
+      return c.text("Orchestrator API is running. Build web UI with `bun run build:web`.", 200);
     }
 
-    const reqPath = c.req.path === '/' ? 'index.html' : c.req.path.replace(/^\/+/, '');
+    const reqPath = c.req.path === "/" ? "index.html" : c.req.path.replace(/^\/+/, "");
     try {
       const candidate = resolveSafePath(webDistDir, reqPath);
       if (existsSync(candidate) && statSync(candidate).isFile()) {
         return new Response(Bun.file(candidate));
       }
     } catch {
-      return c.text('Forbidden', 403);
+      return c.text("Forbidden", 403);
     }
 
-    const indexPath = join(webDistDir, 'index.html');
+    const indexPath = join(webDistDir, "index.html");
     if (existsSync(indexPath)) {
       return new Response(Bun.file(indexPath), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     }
 
-    return c.text('Not found', 404);
+    return c.text("Not found", 404);
   });
 
   return app;
@@ -588,9 +583,9 @@ export function startServer(options?: { port?: number; dbPath?: string; runsRoot
     ensureTables: true,
   });
 
-  const limits = LimitsConfigSchema.parse(store.getSetting('limits') ?? {});
+  const limits = LimitsConfigSchema.parse(store.getSetting("limits") ?? {});
   const llm = createLlmRunner({
-    getCatalog: () => store.getSetting<ModelCatalogEntry[]>('model_catalog') ?? undefined,
+    getCatalog: () => store.getSetting<ModelCatalogEntry[]>("model_catalog") ?? undefined,
   });
   const workspace = createWorkspace({
     maxConcurrentGates: limits.maxConcurrentGates,
@@ -609,12 +604,10 @@ export function startServer(options?: { port?: number; dbPath?: string; runsRoot
     try {
       const cleaned = runManager.cleanupExpiredRuns();
       if (cleaned.removedRunIds.length > 0) {
-        console.log(
-          `[orchestrator] TTL cleanup removed ${cleaned.removedRunIds.length} expired run folder(s).`,
-        );
+        console.log(`[orchestrator] TTL cleanup removed ${cleaned.removedRunIds.length} expired run folder(s).`);
       }
     } catch (err) {
-      console.error('[orchestrator] TTL cleanup warning:', err);
+      console.error("[orchestrator] TTL cleanup warning:", err);
     }
   });
 
@@ -644,11 +637,11 @@ export function startServer(options?: { port?: number; dbPath?: string; runsRoot
 if (import.meta.main) {
   const { server, stop } = startServer();
   console.log(`[orchestrator] Listening on http://localhost:${server.port}`);
-  process.on('SIGINT', () => {
+  process.on("SIGINT", () => {
     stop();
     process.exit(0);
   });
-  process.on('SIGTERM', () => {
+  process.on("SIGTERM", () => {
     stop();
     process.exit(0);
   });
