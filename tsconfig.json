@@ -3,7 +3,8 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ESNext"],
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     "types": ["bun"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -15,6 +16,13 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true
   },
-  "include": ["core/**/*.ts", "tests/**/*.ts", "drizzle.config.ts"],
+  "include": [
+    "core/**/*.ts",
+    "tests/**/*.ts",
+    "web/src/**/*.ts",
+    "web/src/**/*.tsx",
+    "drizzle.config.ts",
+    "vite.config.ts"
+  ],
   "exclude": ["node_modules", ".data", ".runs", ".workspaces", "web/dist"]
 }
