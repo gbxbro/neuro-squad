@@ -31,13 +31,14 @@ import {
 	api,
 	EFFORT_OPTIONS,
 	type InstructionsListResponse,
+	type ModelCheckResult,
 	type ProviderCheckEntry,
 	type SettingsResponse,
 } from "../api/client";
 import { DirectoryPickerModal } from "../components/DirectoryPickerModal";
 
 const ROLES: readonly AgentRole[] = ["scout", "researcher", "planner", "coder", "reviewer"];
-const PROVIDERS: readonly ProviderId[] = ["claude-code", "anthropic", "openai", "google", "openai-compatible"];
+const PROVIDERS: readonly ProviderId[] = ["claude-code", "openai-codex", "anthropic", "openai", "google", "openai-compatible"];
 
 const PROVIDER_META: Record<
 	ProviderId,
@@ -48,6 +49,11 @@ const PROVIDER_META: Record<
 		envVar: "CLAUDE_CLI_PATH (опционально)",
 		hint:
 			"Подписка Claude Pro/Max ($20/мес) через официальный Claude Code OAuth — как в Zed. Без API-ключа и доп. оплаты.",
+	},
+	"openai-codex": {
+		label: "ChatGPT Plus/Pro (OAuth)",
+		envVar: "CODEX_AUTH_PATH",
+		hint: "Твоя подписка ChatGPT Plus/Pro через OAuth (~/.codex/auth.json, как в Zed) — GPT-6 Luna/Terra/Sol/Astra без доп. API-кредитов",
 	},
 	anthropic: {
 		label: "anthropic (API)",
@@ -87,7 +93,10 @@ export function SettingsPage() {
 	const [providers, setProviders] = useState<ProviderStatus[]>([]);
 	const [providerChecks, setProviderChecks] = useState<Record<string, ProviderCheckEntry>>({});
 	const [checkingProviders, setCheckingProviders] = useState(false);
+	const [modelChecks, setModelChecks] = useState<ModelCheckResult[] | null>(null);
+	const [checkingModels, setCheckingModels] = useState(false);
 	const [loggingInClaude, setLoggingInClaude] = useState(false);
+	const [loggingInCodex, setLoggingInCodex] = useState(false);
 	const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
 	const [instructions, setInstructions] = useState<InstructionsListResponse | null>(null);
@@ -200,6 +209,28 @@ export function SettingsPage() {
 		}
 	};
 
+	const handleCheckModels = async () => {
+		setCheckingModels(true);
+		setError(null);
+		setNotice(null);
+		try {
+			const [provRes, modRes] = await Promise.all([api.checkProviders(), api.checkModels()]);
+			setProviders(provRes.providers);
+			const map: Record<string, ProviderCheckEntry> = {};
+			for (const entry of provRes.providers) {
+				map[entry.provider] = entry;
+			}
+			setProviderChecks(map);
+			setModelChecks(modRes.models);
+			const okCount = modRes.models.filter((m) => m.ok).length;
+			setNotice(`Живая проверка завершена: работают ${okCount} из ${modRes.models.length} моделей.`);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Ошибка проверки моделей");
+		} finally {
+			setCheckingModels(false);
+		}
+	};
+
 	const handleClaudeOAuthLogin = async () => {
 		setLoggingInClaude(true);
 		setError(null);
@@ -243,6 +274,52 @@ export function SettingsPage() {
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Не удалось запустить Claude OAuth");
 			setLoggingInClaude(false);
+		}
+	};
+
+	const handleOpenAiCodexOAuthLogin = async () => {
+		setLoggingInCodex(true);
+		setError(null);
+		setNotice(null);
+		stopOAuthPolling();
+		try {
+			const res = await api.loginOpenAiCodex();
+			setNotice(res.message);
+
+			let attempts = 0;
+			pollTimerRef.current = setInterval(() => {
+				attempts += 1;
+				api
+					.checkProviders()
+					.then((checked) => {
+						setProviders(checked.providers);
+						const map: Record<string, ProviderCheckEntry> = {};
+						for (const entry of checked.providers) {
+							map[entry.provider] = entry;
+						}
+						setProviderChecks(map);
+						const codex = checked.providers.find((p) => p.provider === "openai-codex");
+						if (codex?.configured) {
+							stopOAuthPolling();
+							setLoggingInCodex(false);
+							setNotice(
+								`ChatGPT Plus/Pro OAuth подключён${codex.accountLabel ? ` (${codex.accountLabel})` : ""}! Выберите модели «(ChatGPT OAuth)» при запуске задачи.`,
+							);
+						} else if (attempts >= 30) {
+							stopOAuthPolling();
+							setLoggingInCodex(false);
+						}
+					})
+					.catch(() => {
+						if (attempts >= 30) {
+							stopOAuthPolling();
+							setLoggingInCodex(false);
+						}
+					});
+			}, 2500);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Не удалось запустить ChatGPT OAuth");
+			setLoggingInCodex(false);
 		}
 	};
 
@@ -503,15 +580,27 @@ export function SettingsPage() {
 								сервер.
 							</div>
 						</div>
-						<button
-							type="button"
-							className="btn btn-primary btn-sm"
-							disabled={checkingProviders}
-							onClick={() => void handleCheckProviders()}
-						>
-							<RefreshCw size={13} />
-							{checkingProviders ? "Проверка..." : "Проверить"}
-						</button>
+						<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+							<button
+								type="button"
+								className="btn btn-sm"
+								disabled={checkingProviders || checkingModels}
+								onClick={() => void handleCheckProviders()}
+							>
+								<RefreshCw size={13} />
+								{checkingProviders ? "Обновление..." : "Обновить ключи"}
+							</button>
+							<button
+								type="button"
+								className="btn btn-primary btn-sm"
+								disabled={checkingModels}
+								onClick={() => void handleCheckModels()}
+								title="Отправить реальный тестовый запрос ко всем моделям каталога"
+							>
+								<RefreshCw size={13} />
+								{checkingModels ? "Проверка моделей..." : "Проверить все модели"}
+							</button>
+						</div>
 					</div>
 
 					<div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 10 }}>
@@ -519,6 +608,8 @@ export function SettingsPage() {
 							const check = providerChecks[p.provider];
 							const meta = PROVIDER_META[p.provider];
 							const isClaudeCode = p.provider === "claude-code";
+							const isOpenAiCodex = p.provider === "openai-codex";
+							const isOAuthProvider = isClaudeCode || isOpenAiCodex;
 
 							return (
 								<div
@@ -529,8 +620,7 @@ export function SettingsPage() {
 										display: "flex",
 										flexDirection: "column",
 										gap: 6,
-										gridColumn: isClaudeCode ? "1 / -1" : undefined,
-										borderColor: isClaudeCode ? "rgba(99, 102, 241, 0.45)" : undefined,
+										borderColor: isOAuthProvider ? "rgba(99, 102, 241, 0.45)" : undefined,
 									}}
 								>
 									<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -543,7 +633,7 @@ export function SettingsPage() {
 											)}
 										</div>
 										<span className={`badge ${p.configured ? "badge-ready" : "badge-stopped"}`}>
-											{p.configured ? "Подключён" : isClaudeCode ? "Нужен вход" : "Не задан"}
+											{p.configured ? "Подключён" : isOAuthProvider ? "Нужен вход" : "Не задан"}
 										</span>
 									</div>
 
@@ -554,6 +644,12 @@ export function SettingsPage() {
 												: p.baseUrl
 													? "Официальный CLI найден — войдите через браузер один раз"
 													: "CLI не найден — установите @anthropic-ai/claude-code или укажите CLAUDE_CLI_PATH"}
+										</div>
+									) : isOpenAiCodex ? (
+										<div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+											{p.configured
+												? `OAuth активен: ${p.accountLabel ?? "ChatGPT Plus/Pro"}`
+												: "Нажмите кнопку ниже — откроется вход OpenAI в браузере (сохраняется в ~/.codex/auth.json)"}
 										</div>
 									) : (
 										<div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
@@ -577,6 +673,22 @@ export function SettingsPage() {
 													: p.configured
 														? "Переавторизоваться через OAuth"
 														: "Войти через Claude OAuth"}
+											</button>
+										</div>
+									) : isOpenAiCodex ? (
+										<div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+											<button
+												type="button"
+												className={`btn btn-sm ${p.configured ? "" : "btn-primary"}`}
+												disabled={loggingInCodex}
+												onClick={() => void handleOpenAiCodexOAuthLogin()}
+											>
+												<LogIn size={13} />
+												{loggingInCodex
+													? "Ожидание входа в браузере..."
+													: p.configured
+														? "Переавторизоваться через OAuth"
+														: "Войти через ChatGPT OAuth"}
 											</button>
 										</div>
 									) : (
@@ -605,6 +717,61 @@ export function SettingsPage() {
 							);
 						})}
 					</div>
+
+					{modelChecks && (
+						<div style={{ marginTop: 8 }}>
+							<div className="chart-title" style={{ marginBottom: 8 }}>
+								Результаты реальной проверки моделей ({modelChecks.filter((m) => m.ok).length} / {modelChecks.length} работают)
+							</div>
+							<table className="data-table">
+								<thead>
+									<tr>
+										<th>Модель</th>
+										<th>Статус</th>
+										<th>Ответ API / подробности</th>
+										<th style={{ textAlign: "right" }}>Время</th>
+									</tr>
+								</thead>
+								<tbody>
+									{modelChecks.map((m) => {
+										const badgeClass = m.ok
+											? "badge-ready"
+											: m.status === "not_configured"
+												? "badge-stopped"
+												: m.status === "high_demand" || m.status === "rate_limit" || m.status === "network"
+													? "badge-hitl"
+													: "badge-failed";
+										return (
+											<tr key={m.modelId}>
+												<td>
+													<div style={{ fontWeight: 500 }}>{m.label}</div>
+													<div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+														{m.modelId}
+													</div>
+												</td>
+												<td style={{ whiteSpace: "nowrap" }}>
+													<span className={`badge ${badgeClass}`}>
+														{m.ok ? "Работает" : m.title}
+													</span>
+												</td>
+												<td style={{ fontSize: 12, color: "var(--text-secondary)", maxWidth: 420 }}>
+													{m.httpStatus && !m.ok && (
+														<span className="mono" style={{ marginRight: 6, color: "var(--text-primary)" }}>
+															HTTP {m.httpStatus}
+														</span>
+													)}
+													{m.detail || "—"}
+												</td>
+												<td className="mono" style={{ textAlign: "right", fontSize: 11, whiteSpace: "nowrap" }}>
+													{m.latencyMs > 0 ? `${m.latencyMs}ms` : "—"}
+												</td>
+											</tr>
+										);
+									})}
+								</tbody>
+							</table>
+						</div>
+					)}
 				</div>
 			)}
 

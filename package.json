@@ -8,6 +8,7 @@
     "dev:web": "bunx --bun vite",
     "build:web": "bunx --bun vite build",
     "start": "bun core/server.ts",
+    "check:models": "bun scripts/check-models.ts",
     "db:push": "bunx --bun drizzle-kit push",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit"

@@ -29,7 +29,7 @@ export const OUTCOME_RATINGS = ["accepted_as_is", "edited", "rejected"] as const
 export const OutcomeRatingSchema = z.enum(OUTCOME_RATINGS);
 export type OutcomeRating = z.infer<typeof OutcomeRatingSchema>;
 
-export const PROVIDER_IDS = ["claude-code", "anthropic", "openai", "google", "openai-compatible"] as const;
+export const PROVIDER_IDS = ["claude-code", "openai-codex", "anthropic", "openai", "google", "openai-compatible"] as const;
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 

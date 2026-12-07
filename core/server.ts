@@ -12,7 +12,9 @@ import {
   DEFAULT_MODEL_CATALOG,
   DEFAULT_MODEL_PRESETS,
   DEFAULT_ROLE_EFFORTS,
+  probeCatalogModels,
   startClaudeCodeOAuthLogin,
+  startOpenAiCodexOAuthLogin,
 } from "./llm";
 import { DEFAULT_AGENTS_DIR, DEFAULT_SKILLS_DIR, loadAgents, loadSkills, parseMarkdownFrontmatter } from "./loader";
 import { MODE_LIST } from "./modes";
@@ -146,12 +148,20 @@ function formatZodError(err: z.ZodError): string {
 
 function buildSettingsResponse(store: RunStore) {
   const storedCatalog = store.getSetting<ModelCatalogEntry[]>("model_catalog");
-  const claudeCodeDefaults = DEFAULT_MODEL_CATALOG.filter((m) => m.provider === "claude-code");
-  const catalog = storedCatalog
-    ? storedCatalog.some((m) => m.provider === "claude-code")
-      ? storedCatalog
-      : [...claudeCodeDefaults, ...storedCatalog]
-    : [...DEFAULT_MODEL_CATALOG];
+  let catalog: ModelCatalogEntry[];
+  if (storedCatalog) {
+    catalog = [...storedCatalog];
+    const codexDefaults = DEFAULT_MODEL_CATALOG.filter((m) => m.provider === "openai-codex");
+    const claudeCodeDefaults = DEFAULT_MODEL_CATALOG.filter((m) => m.provider === "claude-code");
+    if (!catalog.some((m) => m.provider === "openai-codex")) {
+      catalog = [...codexDefaults, ...catalog];
+    }
+    if (!catalog.some((m) => m.provider === "claude-code")) {
+      catalog = [...claudeCodeDefaults, ...catalog];
+    }
+  } else {
+    catalog = [...DEFAULT_MODEL_CATALOG];
+  }
   const presets = store.getSetting<ModelPreset[]>("model_presets") ?? [...DEFAULT_MODEL_PRESETS];
   const roleDefaults = store.getSetting<RoleModelMap>("role_defaults") ?? {};
   const roleEfforts: RoleEffortMap = {
@@ -528,6 +538,14 @@ export function createApp(deps: ServerDeps): Hono {
     return c.json(res);
   });
 
+  app.post("/api/providers/openai-codex/login", async (c) => {
+    const res = await startOpenAiCodexOAuthLogin();
+    if (!res.started) {
+      return c.json({ error: res.message }, 400);
+    }
+    return c.json(res);
+  });
+
   app.post("/api/providers/check", (c) => {
     const checkedAt = new Date().toISOString();
     const providers = deps.llm.getProviderStatuses().map((p) => {
@@ -539,6 +557,12 @@ export function createApp(deps: ServerDeps): Hono {
           message = `CLI найден (${p.baseUrl}) — нажмите «Войти через Claude OAuth»`;
         } else {
           message = "Claude Code CLI не найден";
+        }
+      } else if (p.provider === "openai-codex") {
+        if (p.configured) {
+          message = `ChatGPT OAuth подключён${p.accountLabel ? ` (${p.accountLabel})` : ""}`;
+        } else {
+          message = "Нажмите «Войти через ChatGPT OAuth» (использует подписку ChatGPT Plus/Pro)";
         }
       } else if (p.configured) {
         message =
@@ -556,6 +580,13 @@ export function createApp(deps: ServerDeps): Hono {
       };
     });
     return c.json({ providers, checkedAt });
+  });
+
+  app.post("/api/models/check", async (c) => {
+    const checkedAt = new Date().toISOString();
+    const settings = buildSettingsResponse(deps.store);
+    const models = await probeCatalogModels(settings.model_catalog);
+    return c.json({ models, checkedAt });
   });
 
   app.get("/api/instructions", (c) => {

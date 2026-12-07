@@ -1,3 +1,4 @@
+import type { ModelCheckResult } from "../../../core/llm";
 import type { ModeConfig, ModeId, StageName } from "../../../core/modes";
 import type {
   AnalyticsSummary,
@@ -69,6 +70,8 @@ export interface InstructionDocumentResponse {
   content: string;
   raw: string;
 }
+
+export type { ModelCheckResult };
 
 export interface ProviderCheckEntry extends ProviderStatus {
   checkedAt: string;
@@ -220,8 +223,18 @@ export const api = {
       method: "POST",
     }),
 
+  checkModels: () =>
+    apiFetch<{ models: ModelCheckResult[]; checkedAt: string }>("/api/models/check", {
+      method: "POST",
+    }),
+
   loginClaudeCode: () =>
     apiFetch<{ started: boolean; message: string; authUrl?: string }>("/api/providers/claude-code/login", {
+      method: "POST",
+    }),
+
+  loginOpenAiCodex: () =>
+    apiFetch<{ started: boolean; message: string; authUrl?: string }>("/api/providers/openai-codex/login", {
       method: "POST",
     }),
 

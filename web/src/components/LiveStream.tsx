@@ -810,16 +810,24 @@ export function LiveStream({
 							);
 						}
 
+						const errorLines = item.message.split("\n").filter(Boolean);
+						const primaryLine = errorLines[0] ?? item.message;
+						const detailLines = errorLines.slice(1).join("\n");
 						return (
 							<div key={item.key} className="error-banner" style={{ display: "flex", gap: 8, whiteSpace: "pre-wrap" }}>
 								<AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-								<div>
-									<div style={{ fontWeight: 600, marginBottom: 2 }}>
+								<div style={{ minWidth: 0, flex: 1 }}>
+									<div style={{ fontWeight: 600, marginBottom: 3 }}>
 										{item.stage ? `Ошибка этапа «${STAGE_LABELS[item.stage]}»` : "Ошибка выполнения"}
 									</div>
-									<div className="mono" style={{ fontSize: 12 }}>
-										{item.message}
+									<div style={{ fontWeight: 500, fontSize: 13, marginBottom: detailLines ? 4 : 0 }}>
+										{primaryLine}
 									</div>
+									{detailLines && (
+										<div className="mono" style={{ fontSize: 11.5, opacity: 0.9, wordBreak: "break-word" }}>
+											{detailLines}
+										</div>
+									)}
 								</div>
 							</div>
 						);
