@@ -1,0 +1,9 @@
+node_modules/
+.data/
+.runs/
+.workspaces/
+.env
+.env.local
+web/dist/
+*.log
+.DS_Store
