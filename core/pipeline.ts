@@ -3,11 +3,14 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import {
   buildAgentSystemPrompt,
   DEFAULT_AGENTS_DIR,
@@ -16,8 +19,9 @@ import {
   loadRepoInstructions,
   loadSkills,
 } from './loader';
+import { DEFAULT_MODEL_PRESETS, resolveEffort } from './llm';
 import { getModeConfig } from './modes';
-import { createAgentTools, truncate } from './tools';
+import { createAgentTools, resolveSafePath, truncate } from './tools';
 import {
   LimitsConfigSchema,
   PlanSchema,
@@ -36,9 +40,12 @@ import {
   type Plan,
   type PresetName,
   type QualityGateResult,
+  type ReasoningEffort,
   type RepoProfile,
   type Review,
+  type RoleEffortMap,
   type RoleModelMap,
+  type RunLimitsOverride,
   type RunRecord,
   type RunStatus,
   type RunStore,
@@ -55,6 +62,17 @@ export const DEFAULT_RUNS_ROOT = resolve(MODULE_DIR, '..', '.runs');
 // ---------------------------------------------------------------------------
 // EventBus + trace.jsonl implementation
 // ---------------------------------------------------------------------------
+
+function formatPipelineError(err: unknown): string {
+  if (err instanceof z.ZodError) {
+    const details = err.issues
+      .map((i) => `${i.path.length > 0 ? i.path.join(".") : "root"}: ${i.message}`)
+      .join("; ");
+    return `Ошибка валидации структуры ответа модели: ${details}`;
+  }
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
 
 export class OrchestratorEventBus implements EventBus {
   private readonly runsRoot: string;
@@ -292,7 +310,59 @@ export function detectDeterministicRepoProfile(repoPath: string): RepoProfile {
   };
 }
 
-export function buildRepoContext(repoPath: string, profile: RepoProfile): string {
+/**
+ * Extracts explicit `@path/to/file` or `@path/to/dir/` mentions from the user prompt,
+ * validates them safely inside `repoPath`, and formats a focus block for agents.
+ */
+export function buildAtMentionContext(repoPath: string, prompt: string): string {
+  const absRepo = resolve(repoPath);
+  const pattern = /(?:^|[\s(\[{",;:])@([A-Za-z0-9_./-]+)/g;
+  const seen = new Set<string>();
+  const lines: string[] = [];
+
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(prompt)) !== null) {
+    const rawCandidate = (match[1] ?? "").replace(/[.,;:!?\)\]}\"]+$/, "").replace(/\/+$/, "");
+    if (!rawCandidate || rawCandidate === ".") continue;
+    if (seen.has(rawCandidate)) continue;
+    seen.add(rawCandidate);
+
+    try {
+      const safeFull = resolveSafePath(absRepo, rawCandidate);
+      if (!existsSync(safeFull)) continue;
+      const st = statSync(safeFull);
+      const rel = relative(absRepo, safeFull) || ".";
+      if (st.isDirectory()) {
+        let preview = "";
+        try {
+          const children = readdirSync(safeFull, { withFileTypes: true })
+            .filter((d) => d.name !== ".git" && d.name !== "node_modules")
+            .slice(0, 20)
+            .map((d) => (d.isDirectory() ? `${d.name}/` : d.name));
+          if (children.length > 0) {
+            preview = ` — contains: ${children.join(", ")}`;
+          }
+        } catch {
+          // ignore unreadable dir
+        }
+        lines.push(`- \`${rel}/\` (directory)${preview}`);
+      } else if (st.isFile()) {
+        lines.push(`- \`${rel}\` (file, ${st.size} bytes)`);
+      }
+    } catch {
+      // ignore invalid or out-of-repo mentions (e.g. decorators or handles)
+    }
+  }
+
+  if (lines.length === 0) return "";
+  return [
+    "### User-Referenced Focus Targets (@mentions)",
+    "The user explicitly referenced these files/directories — inspect them first and prioritize them:",
+    ...lines,
+  ].join("\n");
+}
+
+export function buildRepoContext(repoPath: string, profile: RepoProfile, userPrompt?: string): string {
   const sections: string[] = [];
 
   sections.push(
@@ -321,6 +391,13 @@ export function buildRepoContext(repoPath: string, profile: RepoProfile): string
     sections.push(
       `### Documentation Table of Contents (read on demand via \`readFile\`)\n${tocLines}`,
     );
+  }
+
+  if (userPrompt) {
+    const focusBlock = buildAtMentionContext(repoPath, userPrompt);
+    if (focusBlock) {
+      sections.push(focusBlock);
+    }
   }
 
   return sections.join('\n\n');
@@ -420,6 +497,8 @@ export interface RunPipelineOptions {
   baseBranch?: string;
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
+  effortOverrides?: RoleEffortMap;
+  limitsOverride?: RunLimitsOverride;
   extraPinnedSkills?: string[];
   /** Start from `coder` directly (e.g. handoff from `design` -> `feature`) */
   startFromStage?: StageName;
@@ -483,14 +562,27 @@ export class PipelineEngine {
     return this.store.getSetting<ModelCatalogEntry[]>('model_catalog') ?? undefined;
   }
 
+  private getPresets(): readonly ModelPreset[] {
+    const stored = this.store.getSetting<ModelPreset[]>('model_presets');
+    return stored && stored.length > 0 ? stored : DEFAULT_MODEL_PRESETS;
+  }
+
   private getPresetRoles(presetId?: PresetName): RoleModelMap | undefined {
     if (!presetId) return undefined;
-    const presets = this.store.getSetting<ModelPreset[]>('model_presets');
-    return presets?.find((p) => p.id === presetId)?.roles;
+    return this.getPresets().find((p) => p.id === presetId)?.roles;
+  }
+
+  private getPresetEfforts(presetId?: PresetName): RoleEffortMap | undefined {
+    if (!presetId) return undefined;
+    return this.getPresets().find((p) => p.id === presetId)?.efforts;
   }
 
   private getRoleDefaults(): RoleModelMap | undefined {
     return this.store.getSetting<RoleModelMap>('role_defaults') ?? undefined;
+  }
+
+  private getRoleEfforts(): RoleEffortMap | undefined {
+    return this.store.getSetting<RoleEffortMap>('role_efforts') ?? undefined;
   }
 
   private writeArtifact(runId: string, filename: string, content: string): string {
@@ -560,6 +652,30 @@ export class PipelineEngine {
             'repo-profile.json',
             JSON.stringify(parsed.data, null, 2),
           );
+          this.eventBus.emitRunEvent({
+            type: 'stage_start',
+            runId: params.run.id,
+            stage: 'scout',
+            attempt: 1,
+            modelId: 'cache/repo-profile',
+            ts: new Date().toISOString(),
+          });
+          this.eventBus.emitRunEvent({
+            type: 'status',
+            runId: params.run.id,
+            stage: 'scout',
+            message: `Профиль репозитория взят из кэша (${parsed.data.stack.join(', ') || parsed.data.packageManager})`,
+            ts: new Date().toISOString(),
+          });
+          this.eventBus.emitRunEvent({
+            type: 'stage_end',
+            runId: params.run.id,
+            stage: 'scout',
+            attempt: 1,
+            passed: true,
+            durationMs: 0,
+            ts: new Date().toISOString(),
+          });
           return { profile: parsed.data, cacheHit: true };
         }
       } catch {
@@ -584,8 +700,9 @@ export class PipelineEngine {
       costAcc: params.costAcc,
       outputSchema: RepoProfileSchema,
       prompt: [
-        'Inspect this repository and refine the deterministic repo profile below.',
-        'Keep exact gateCommands and fingerprint intact; summarize each doc topic concisely.',
+        'Inspect this repository quickly (read at most 2-5 key root files like package.json and README.md) and refine the deterministic repo profile below.',
+        'Keep exact gateCommands, fingerprint, and packageManager (strictly one of "bun"|"pnpm"|"yarn"|"npm"|"unknown" without @version) intact.',
+        'Do NOT read changelog files or open every doc in docs/; keep baseline docsToc headings unless a top-level architecture doc needs a clearer one-line summary.',
         '',
         'Deterministic baseline:',
         '```json',
@@ -638,6 +755,13 @@ export class PipelineEngine {
       catalog,
     });
 
+    const reasoningEffort: ReasoningEffort = resolveEffort({
+      role: params.agent.id,
+      settingsRoleEfforts: this.getRoleEfforts(),
+      presetEfforts: this.getPresetEfforts(params.options.presetId),
+      runEffortOverrides: params.options.effortOverrides,
+    });
+
     this.store.updateRun(params.run.id, { currentStage: params.stage, status: 'running' });
     this.emitSummaryState(params.run, 'running', params.stage, null);
 
@@ -654,6 +778,7 @@ export class PipelineEngine {
       stage: params.stage,
       attempt: params.attempt,
       modelId: resolved.modelId,
+      effort: reasoningEffort,
       ts: new Date().toISOString(),
     });
 
@@ -671,17 +796,36 @@ export class PipelineEngine {
       signal: params.options.signal,
     });
 
-    const maxSteps = Math.min(params.agent.maxSteps, params.limits.maxSteps || params.agent.maxSteps);
+    // Respect explicit global/per-run maxSteps (including null = unlimited)
+    const maxSteps: number | null =
+      params.limits.maxSteps === null ? null : (params.limits.maxSteps ?? params.agent.maxSteps);
+    const maxOutputTokens: number | null = params.limits.maxOutputTokens ?? null;
+    const remainingBudgetUsd: number | null =
+      params.limits.maxBudgetUsd !== null
+        ? Math.max(0.01, Number((params.limits.maxBudgetUsd - params.costAcc.total).toFixed(6)))
+        : null;
+
+    if (params.limits.maxBudgetUsd !== null && params.costAcc.total >= params.limits.maxBudgetUsd) {
+      throw new Error(
+        `Превышен лимит бюджета задачи (${params.costAcc.total.toFixed(4)} / ${params.limits.maxBudgetUsd.toFixed(2)}).`,
+      );
+    }
+
     const stageStartedAt = Date.now();
 
     try {
       const result = await this.llm.runAgent<TOutput>({
         role: params.agent.id,
         modelId: resolved.modelId,
+        reasoningEffort,
+        cwd: params.workspaceDir,
+        access: params.agent.access,
         system: systemPrompt,
         prompt: params.prompt,
         tools,
         maxSteps,
+        maxOutputTokens,
+        maxBudgetUsd: remainingBudgetUsd,
         outputSchema: params.outputSchema,
         signal: params.options.signal,
         onTextDelta: (text) => {
@@ -699,6 +843,15 @@ export class PipelineEngine {
             runId: params.run.id,
             stage: params.stage,
             text,
+            ts: new Date().toISOString(),
+          });
+        },
+        onStatus: (message) => {
+          this.eventBus.emitRunEvent({
+            type: 'status',
+            runId: params.run.id,
+            stage: params.stage,
+            message,
             ts: new Date().toISOString(),
           });
         },
@@ -767,10 +920,25 @@ export class PipelineEngine {
       };
     } catch (err) {
       const durationMs = Date.now() - stageStartedAt;
+      const isAbort =
+        params.options.signal?.aborted || (err instanceof Error && err.name === 'AbortError');
+      const formattedMessage = formatPipelineError(err);
+
       this.store.updateStageRun(stageRun.id, {
         durationMs,
         passed: false,
       });
+
+      if (!isAbort) {
+        this.eventBus.emitRunEvent({
+          type: 'error',
+          runId: params.run.id,
+          stage: params.stage,
+          message: formattedMessage,
+          ts: new Date().toISOString(),
+        });
+      }
+
       this.eventBus.emitRunEvent({
         type: 'stage_end',
         runId: params.run.id,
@@ -780,6 +948,10 @@ export class PipelineEngine {
         durationMs,
         ts: new Date().toISOString(),
       });
+
+      if (err instanceof Error) {
+        (err as Error & { _stageErrorEmitted?: boolean })._stageErrorEmitted = !isAbort;
+      }
       throw err;
     }
   }
@@ -904,7 +1076,10 @@ export class PipelineEngine {
    */
   async execute(options: RunPipelineOptions): Promise<PipelineResult> {
     const modeConfig = getModeConfig(options.mode);
-    const limits = this.getLimits();
+    const limits = LimitsConfigSchema.parse({
+      ...this.getLimits(),
+      ...(options.limitsOverride ?? {}),
+    });
     const agents = loadAgents(this.agentsDir);
     const skills = loadSkills({
       builtinDir: this.skillsDir,
@@ -960,30 +1135,38 @@ export class PipelineEngine {
       // MODE 1: research (scout -> researcher -> research.md)
       // -----------------------------------------------------------------------
       if (options.mode === 'research') {
-        const { profile, cacheHit } = await this.runScoutStage({
-          run,
-          repoPath: options.repoPath,
-          agents,
-          skills,
-          options,
-          limits,
-          costAcc,
-        });
+        let profile = this.readJsonArtifact<RepoProfile>(run.id, 'repo-profile.json');
+        let cacheHit: boolean | undefined;
+        if (!profile) {
+          const scouted = await this.runScoutStage({
+            run,
+            repoPath: options.repoPath,
+            agents,
+            skills,
+            options,
+            limits,
+            costAcc,
+          });
+          profile = scouted.profile;
+          cacheHit = scouted.cacheHit;
+        }
         artifacts.repoProfile = profile;
 
         const researcher = agents.get('researcher');
         if (!researcher) throw new Error('Missing researcher agent definition');
 
-        const repoContext = buildRepoContext(options.repoPath, profile);
+        const researcherAttempt =
+          this.store.listStageRuns(run.id).filter((s) => s.stage === 'researcher').length + 1;
+        const repoContext = buildRepoContext(options.repoPath, profile, options.prompt);
         const res = await this.executeAgentStage<string>({
           run,
           agent: researcher,
           stage: 'researcher',
-          attempt: 1,
+          attempt: researcherAttempt,
           workspaceDir: options.repoPath,
           skills,
           repoContext,
-          prompt: `Task (${options.taskKey}):\n${options.prompt}\n\nProduce a thorough research report in Markdown.`,
+          prompt: `Task (${options.taskKey}):\n${options.prompt}\n\nProduce a thorough research report in Markdown directly as your final response (do not try to create files or use external doc tools — the orchestrator automatically saves your final Markdown response to research.md).`,
           options,
           limits,
           costAcc,
@@ -1000,26 +1183,34 @@ export class PipelineEngine {
       // MODE 2: design (scout -> planner -> plan.json + design.md)
       // -----------------------------------------------------------------------
       if (options.mode === 'design') {
-        const { profile, cacheHit } = await this.runScoutStage({
-          run,
-          repoPath: options.repoPath,
-          agents,
-          skills,
-          options,
-          limits,
-          costAcc,
-        });
+        let profile = this.readJsonArtifact<RepoProfile>(run.id, 'repo-profile.json');
+        let cacheHit: boolean | undefined;
+        if (!profile) {
+          const scouted = await this.runScoutStage({
+            run,
+            repoPath: options.repoPath,
+            agents,
+            skills,
+            options,
+            limits,
+            costAcc,
+          });
+          profile = scouted.profile;
+          cacheHit = scouted.cacheHit;
+        }
         artifacts.repoProfile = profile;
 
         const planner = agents.get('planner');
         if (!planner) throw new Error('Missing planner agent definition');
 
-        const repoContext = buildRepoContext(options.repoPath, profile);
+        const plannerAttempt =
+          this.store.listStageRuns(run.id).filter((s) => s.stage === 'planner').length + 1;
+        const repoContext = buildRepoContext(options.repoPath, profile, options.prompt);
         const planRes = await this.executeAgentStage<Plan>({
           run,
           agent: planner,
           stage: 'planner',
-          attempt: 1,
+          attempt: plannerAttempt,
           workspaceDir: options.repoPath,
           skills,
           repoContext,
@@ -1045,26 +1236,34 @@ export class PipelineEngine {
       // MODE 3: audit (scout -> reviewer [read-only] -> audit.md + review.json)
       // -----------------------------------------------------------------------
       if (options.mode === 'audit') {
-        const { profile, cacheHit } = await this.runScoutStage({
-          run,
-          repoPath: options.repoPath,
-          agents,
-          skills,
-          options,
-          limits,
-          costAcc,
-        });
+        let profile = this.readJsonArtifact<RepoProfile>(run.id, 'repo-profile.json');
+        let cacheHit: boolean | undefined;
+        if (!profile) {
+          const scouted = await this.runScoutStage({
+            run,
+            repoPath: options.repoPath,
+            agents,
+            skills,
+            options,
+            limits,
+            costAcc,
+          });
+          profile = scouted.profile;
+          cacheHit = scouted.cacheHit;
+        }
         artifacts.repoProfile = profile;
 
         const reviewer = agents.get('reviewer');
         if (!reviewer) throw new Error('Missing reviewer agent definition');
 
-        const repoContext = buildRepoContext(options.repoPath, profile);
+        const reviewerAttempt =
+          this.store.listStageRuns(run.id).filter((s) => s.stage === 'reviewer').length + 1;
+        const repoContext = buildRepoContext(options.repoPath, profile, options.prompt);
         const auditRes = await this.executeAgentStage<Review>({
           run,
           agent: reviewer,
           stage: 'reviewer',
-          attempt: 1,
+          attempt: reviewerAttempt,
           workspaceDir: options.repoPath,
           skills,
           repoContext,
@@ -1093,27 +1292,30 @@ export class PipelineEngine {
         const coder = agents.get('coder');
         if (!coder) throw new Error('Missing coder agent definition');
 
-        const wt = await this.workspace.prepareWorktree({
-          repoPath: options.repoPath,
-          runId: run.id,
-          taskKey: options.taskKey,
-          baseBranch: options.baseBranch,
-        });
-
-        run = this.store.updateRun(run.id, {
-          branchName: wt.branchName,
-          worktreePath: wt.worktreePath,
-        })!;
+        let worktreePath = run.worktreePath;
+        if (!worktreePath || !existsSync(worktreePath)) {
+          const wt = await this.workspace.prepareWorktree({
+            repoPath: options.repoPath,
+            runId: run.id,
+            taskKey: options.taskKey,
+            baseBranch: options.baseBranch,
+          });
+          worktreePath = wt.worktreePath;
+          run = this.store.updateRun(run.id, {
+            branchName: wt.branchName,
+            worktreePath: wt.worktreePath,
+          })!;
+        }
 
         // Lightweight deterministic detection for gate commands & AGENTS.md (no Scout LLM call)
-        const profile = detectDeterministicRepoProfile(wt.worktreePath);
+        const profile = detectDeterministicRepoProfile(worktreePath);
         artifacts.repoProfile = profile;
         this.writeArtifact(run.id, 'repo-profile.json', JSON.stringify(profile, null, 2));
 
-        const repoContext = buildRepoContext(wt.worktreePath, profile);
+        const repoContext = buildRepoContext(worktreePath, profile, options.prompt);
         const loopRes = await this.runCoderAndGateLoop({
           run,
-          worktreePath: wt.worktreePath,
+          worktreePath,
           gateCommands: profile.gateCommands,
           coderAgent: coder,
           skills,
@@ -1124,7 +1326,7 @@ export class PipelineEngine {
           costAcc,
         });
 
-        const diff = await this.workspace.getDiff(wt.worktreePath);
+        const diff = await this.workspace.getDiff(worktreePath);
         this.writeArtifact(run.id, 'summary.md', loopRes.summaryMd);
         this.writeArtifact(run.id, 'diff.patch', diff);
         artifacts.summaryMd = loopRes.summaryMd;
@@ -1171,7 +1373,7 @@ export class PipelineEngine {
       }
       artifacts.repoProfile = profile;
 
-      const repoContext = buildRepoContext(options.repoPath, profile);
+      const repoContext = buildRepoContext(options.repoPath, profile, options.prompt);
 
       // Phase 1: Planner + HITL pause (unless resuming with an approved ready plan)
       let plan: Plan | undefined = options.approvedPlan;
@@ -1268,7 +1470,7 @@ export class PipelineEngine {
         })!;
       }
 
-      const worktreeRepoContext = buildRepoContext(worktreePath, profile);
+      const worktreeRepoContext = buildRepoContext(worktreePath, profile, options.prompt);
       const coderBasePrompt = [
         `Task (${options.taskKey}):\n${options.prompt}`,
         '',
@@ -1386,9 +1588,11 @@ export class PipelineEngine {
     } catch (err) {
       const isAbort =
         options.signal?.aborted || (err instanceof Error && err.name === 'AbortError');
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatPipelineError(err);
+      const alreadyEmitted =
+        err instanceof Error && Boolean((err as Error & { _stageErrorEmitted?: boolean })._stageErrorEmitted);
 
-      if (!isAbort) {
+      if (!isAbort && !alreadyEmitted) {
         this.eventBus.emitRunEvent({
           type: 'error',
           runId: run.id,

@@ -1,6 +1,6 @@
 ---
 id: coder
-defaultModel: anthropic/claude-sonnet-4-5
+defaultModel: anthropic/claude-sonnet-5-5
 access: full
 maxSteps: 35
 pinnedSkills:
@@ -15,6 +15,7 @@ Implement the approved plan (or quick-fix request) cleanly, write or update test
 
 ## Rules
 - Stay strictly within the workspace root. Only touch files required for the task.
+- Never run `git push`, `git remote`, or commands that mutate remote repositories.
 - Read `AGENTS.md` and every file listed in `plan.docsToRead` before making edits.
 - Load any relevant on-demand skills via `loadSkill(id)` when working with specialized libraries or patterns.
 - Make minimal, idiomatic changes that match existing project conventions and types.

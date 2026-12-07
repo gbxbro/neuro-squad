@@ -7,7 +7,7 @@ import { calculateCost, getProviderStatuses, resolveModel } from "../core/llm";
 import { detectDeterministicRepoProfile, OrchestratorEventBus } from "../core/pipeline";
 import { RunManager } from "../core/run-manager";
 import { createApp } from "../core/server";
-import type { LlmRunner, Plan, Review, RunAgentOptions, RunAgentResult, Workspace } from "../core/types";
+import type { LlmRunner, Plan, RepoProfile, Review, RunAgentOptions, RunAgentResult, RunRecord, Workspace } from "../core/types";
 
 const tempDirs: string[] = [];
 
@@ -549,10 +549,162 @@ Rule 1
       expect(existsSync(freshDir)).toBe(true);
       expect(existsSync(cacheDir)).toBe(true);
 
+      // 4b. Nullable limits (unlimited maxSteps, tokens, budget) & FS/repo autocomplete endpoints
+      const putUnlimited = await app.request("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          limits: { maxSteps: null, maxOutputTokens: 16384, maxBudgetUsd: 2.5 },
+        }),
+      });
+      expect(putUnlimited.status).toBe(200);
+      const updatedSettings = (await putUnlimited.json()) as {
+        limits: { maxSteps: number | null; maxOutputTokens: number | null; maxBudgetUsd: number | null };
+      };
+      expect(updatedSettings.limits.maxSteps).toBeNull();
+      expect(updatedSettings.limits.maxOutputTokens).toBe(16384);
+      expect(updatedSettings.limits.maxBudgetUsd).toBe(2.5);
+
+      const filesRes = await app.request(`/api/repos/files?repoPath=${encodeURIComponent(repoDir)}&q=app`);
+      expect(filesRes.status).toBe(200);
+      const filesBody = (await filesRes.json()) as { items: Array<{ path: string; type: string }> };
+      expect(filesBody.items.some((i) => i.path === "src/app.ts" && i.type === "file")).toBe(true);
+
+      const browseRes = await app.request(`/api/fs/browse?path=${encodeURIComponent(repoDir)}`);
+      expect(browseRes.status).toBe(200);
+      const browseBody = (await browseRes.json()) as { currentPath: string; entries: Array<{ name: string }> };
+      expect(browseBody.entries.some((e) => e.name === "src")).toBe(true);
+
       // 5. Static web/dist SPA serving
       const spaRes = await app.request("/workspace/123");
       expect(spaRes.status).toBe(200);
       expect(await spaRes.text()).toContain("SPA");
+    } finally {
+      runManager.dispose();
+      conn.close();
+    }
+  });
+
+  test("POST /api/runs/:id/retry retries a failed run in-place with optional model override and reuses cached repo-profile", async () => {
+    const repoDir = createSampleRepo();
+    const runsRoot = createTempDir("orch-srv-retry-runs-");
+    const { store, conn } = createRunStore(":memory:", { ensureTables: true });
+    const eventBus = new OrchestratorEventBus(runsRoot);
+    const workspace: Workspace = {
+      async prepareWorktree() {
+        throw new Error("not expected");
+      },
+      async getDiff() {
+        return "";
+      },
+      async removeWorktree() {},
+      async runQualityGate() {
+        return { passed: true, steps: [], totalDurationMs: 0 };
+      },
+    };
+
+    let researcherCalls = 0;
+    let scoutCalls = 0;
+    const seenResearcherModels: string[] = [];
+
+    const llm: LlmRunner = {
+      resolveModel: (params) => resolveModel(params),
+      calculateCost: () => 0.001,
+      getProviderStatuses: () => [],
+      async runAgent<TOutput = string>(options: RunAgentOptions<TOutput>): Promise<RunAgentResult<TOutput>> {
+        if (options.outputSchema) {
+          scoutCalls += 1;
+          const profile: RepoProfile = {
+            packageManager: "bun",
+            stack: ["Bun"],
+            gateCommands: {},
+            instructionFiles: ["AGENTS.md"],
+            docsToc: [],
+            fingerprint: "retry-fp",
+            generatedAt: new Date().toISOString(),
+          };
+          return {
+            text: JSON.stringify(profile),
+            output: profile as TOutput,
+            modelId: options.modelId,
+            inputTokens: 100,
+            outputTokens: 50,
+            costUsd: 0.001,
+            durationMs: 10,
+            stepsCount: 1,
+          };
+        }
+
+        researcherCalls += 1;
+        seenResearcherModels.push(options.modelId);
+        if (researcherCalls === 1) {
+          throw new Error("[google/gemini-3.8-flash] High demand spike");
+        }
+
+        const report = "# Research Report\n\nRecovered cleanly on retry.";
+        return {
+          text: report,
+          output: report as TOutput,
+          modelId: options.modelId,
+          inputTokens: 200,
+          outputTokens: 100,
+          costUsd: 0.002,
+          durationMs: 20,
+          stepsCount: 1,
+        };
+      },
+    };
+
+    const runManager = new RunManager({
+      store,
+      llm,
+      workspace,
+      eventBus,
+      runsRoot,
+    });
+    const app = createApp({ store, llm, workspace, eventBus, runManager });
+
+    try {
+      const createRes = await app.request("/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          taskKey: "RETRY-1",
+          mode: "research",
+          prompt: "Investigate architecture",
+          repoPath: repoDir,
+          modelOverrides: { researcher: "google/gemini-3.8-flash" },
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const { run } = (await createRes.json()) as { run: RunRecord };
+      await runManager.waitForRun(run.id);
+
+      const failedRun = store.getRun(run.id);
+      expect(failedRun?.status).toBe("failed");
+      expect(scoutCalls).toBe(1);
+      expect(seenResearcherModels).toEqual(["google/gemini-3.8-flash"]);
+
+      // Retry with another model override
+      const retryRes = await app.request(`/api/runs/${run.id}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          modelOverrides: { researcher: "openai/gpt-6.1-terra" },
+        }),
+      });
+      expect(retryRes.status).toBe(200);
+      await runManager.waitForRun(run.id);
+
+      const recovered = store.getRun(run.id);
+      expect(recovered?.status).toBe("ready");
+      // Scout was NOT re-run because repo-profile.json was already cached for this run
+      expect(scoutCalls).toBe(1);
+      expect(seenResearcherModels).toEqual(["google/gemini-3.8-flash", "openai/gpt-6.1-terra"]);
+
+      const detailRes = await app.request(`/api/runs/${run.id}`);
+      const detail = (await detailRes.json()) as { artifacts: { researchMd: string | null } };
+      expect(detail.artifacts.researchMd).toContain("Recovered cleanly on retry");
     } finally {
       runManager.dispose();
       conn.close();

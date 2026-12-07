@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createRunStore } from '../core/db';
 import { calculateCost, resolveModel } from '../core/llm';
 import {
+  buildAtMentionContext,
   detectDeterministicRepoProfile,
   OrchestratorEventBus,
   PipelineEngine,
@@ -62,6 +63,10 @@ function createSampleRepo(): string {
 interface RecordedCall {
   role: string;
   modelId: string;
+  reasoningEffort?: string;
+  maxSteps?: number | null;
+  maxOutputTokens?: number | null;
+  maxBudgetUsd?: number | null;
   system: string;
   prompt: string;
   toolNames: string[];
@@ -84,6 +89,10 @@ function createMockLlmRunner(
       calls.push({
         role: options.role,
         modelId: options.modelId,
+        reasoningEffort: options.reasoningEffort,
+        maxSteps: options.maxSteps,
+        maxOutputTokens: options.maxOutputTokens,
+        maxBudgetUsd: options.maxBudgetUsd,
         system: options.system,
         prompt: options.prompt,
         toolNames: Object.keys(options.tools ?? {}).sort(),
@@ -531,6 +540,108 @@ describe('core/pipeline retries, HITL, and Reviewer clean context', () => {
       // Verify second Coder call received Reviewer's blocker feedback
       const coderCalls = calls.filter((c) => c.role === 'coder');
       expect(coderCalls[1]?.prompt).toContain('Empty name should fallback to "world"');
+    } finally {
+      conn.close();
+    }
+  });
+});
+
+describe("core/pipeline presets & effort resolution on fresh DB", () => {
+  test("resolves built-in economy preset models and efforts even when SQLite settings table is empty", async () => {
+    const repoDir = createSampleRepo();
+    const runsRoot = createTempDir("orch-preset-runs-");
+    const { store, conn } = createRunStore(":memory:", { ensureTables: true });
+    const eventBus = new OrchestratorEventBus(runsRoot);
+
+    const { runner, calls } = createMockLlmRunner((opts) => {
+      if (opts.role === "scout") {
+        return detectDeterministicRepoProfile(repoDir);
+      }
+      return "# Research on Google preset";
+    });
+
+    const engine = new PipelineEngine({
+      store,
+      llm: runner,
+      workspace: createMockWorkspace({ worktreeDir: repoDir }),
+      eventBus,
+      runsRoot,
+    });
+
+    try {
+      // Fresh DB: no model_presets saved in SQLite
+      expect(store.getSetting("model_presets")).toBeNull();
+
+      const res = await engine.execute({
+        taskKey: "PRESET-1",
+        mode: "research",
+        prompt: "Inspect repo with economy preset",
+        repoPath: repoDir,
+        presetId: "economy",
+        effortOverrides: { researcher: "high" },
+      });
+
+      expect(res.run.status).toBe("ready");
+      expect(calls).toHaveLength(2);
+      // Scout uses Google economy model + preset effort "low" (never falls back to Anthropic!)
+      expect(calls[0]?.modelId).toBe("google/gemini-3.5-flash-lite");
+      expect(calls[0]?.reasoningEffort).toBe("low");
+      // Researcher uses Google economy model + per-run effort override "high"
+      expect(calls[1]?.modelId).toBe("google/gemini-3.8-flash");
+      expect(calls[1]?.reasoningEffort).toBe("high");
+    } finally {
+      conn.close();
+    }
+  });
+});
+
+describe("core/pipeline per-run limits (unlimited steps, tokens, budget) & @mentions", () => {
+  test("passes unlimited maxSteps (null), maxOutputTokens, maxBudgetUsd and injects @mention focus targets", async () => {
+    const repoDir = createSampleRepo();
+    const runsRoot = createTempDir("orch-limits-runs-");
+    const { store, conn } = createRunStore(":memory:", { ensureTables: true });
+    const eventBus = new OrchestratorEventBus(runsRoot);
+
+    const { runner, calls } = createMockLlmRunner((opts) => {
+      if (opts.role === "scout") {
+        return detectDeterministicRepoProfile(repoDir);
+      }
+      return "# Focused Research Report";
+    });
+
+    const engine = new PipelineEngine({
+      store,
+      llm: runner,
+      workspace: createMockWorkspace({ worktreeDir: repoDir }),
+      eventBus,
+      runsRoot,
+    });
+
+    try {
+      const mentionBlock = buildAtMentionContext(repoDir, "Check @src/index.ts and @docs/ and ignore @../etc/passwd");
+      expect(mentionBlock).toContain("src/index.ts");
+      expect(mentionBlock).toContain("docs/");
+      expect(mentionBlock).not.toContain("passwd");
+
+      const res = await engine.execute({
+        taskKey: "LIM-1",
+        mode: "research",
+        prompt: "Analyze @src/index.ts and @docs/",
+        repoPath: repoDir,
+        limitsOverride: {
+          maxSteps: null,
+          maxOutputTokens: 16384,
+          maxBudgetUsd: 3.5,
+        },
+      });
+
+      expect(res.run.status).toBe("ready");
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.maxSteps).toBeNull();
+      expect(calls[1]?.maxOutputTokens).toBe(16384);
+      expect(calls[1]?.maxBudgetUsd).toBeGreaterThan(0);
+      expect(calls[1]?.system).toContain("User-Referenced Focus Targets (@mentions)");
+      expect(calls[1]?.system).toContain("src/index.ts");
     } finally {
       conn.close();
     }

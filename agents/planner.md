@@ -1,6 +1,6 @@
 ---
 id: planner
-defaultModel: anthropic/claude-sonnet-4-5
+defaultModel: anthropic/claude-opus-5-5
 access: read-only
 maxSteps: 20
 pinnedSkills:

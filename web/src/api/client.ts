@@ -8,10 +8,13 @@ import type {
   Plan,
   PresetName,
   ProviderStatus,
+  ReasoningEffort,
   RepoEntry,
   RepoProfile,
   Review,
+  RoleEffortMap,
   RoleModelMap,
+  RunLimitsOverride,
   RunRecord,
   RunStatus,
   StageRunRecord,
@@ -39,6 +42,7 @@ export interface SettingsResponse {
   model_catalog: ModelCatalogEntry[];
   model_presets: ModelPreset[];
   role_defaults: RoleModelMap;
+  role_efforts: RoleEffortMap;
   repos: RepoEntry[];
   limits: LimitsConfig;
 }
@@ -71,6 +75,36 @@ export interface ProviderCheckEntry extends ProviderStatus {
   message: string;
 }
 
+export interface RepoFileItem {
+  path: string;
+  type: "file" | "dir";
+}
+
+export interface DirectoryBrowseEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+}
+
+export interface DirectoryBrowseResponse {
+  currentPath: string;
+  currentName: string;
+  isGitRepo: boolean;
+  parentPath: string | null;
+  homePath: string;
+  quickLinks: Array<{ name: string; path: string }>;
+  entries: DirectoryBrowseEntry[];
+}
+
+export interface PickDirectoryResponse {
+  cancelled: boolean;
+  unsupported?: boolean;
+  path: string | null;
+  name?: string;
+  isGitRepo?: boolean;
+  message?: string;
+}
+
 export interface CreateRunPayload {
   taskKey: string;
   mode: ModeId;
@@ -79,6 +113,8 @@ export interface CreateRunPayload {
   baseBranch?: string;
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
+  effortOverrides?: RoleEffortMap;
+  limitsOverride?: RunLimitsOverride;
   extraPinnedSkills?: string[];
 }
 
@@ -87,6 +123,13 @@ export interface ApproveRunPayload {
   plan?: Plan;
   feedback?: string;
   answers?: Record<string, string>;
+}
+
+export interface RetryRunPayload {
+  presetId?: PresetName;
+  modelOverrides?: RoleModelMap;
+  effortOverrides?: RoleEffortMap;
+  limitsOverride?: RunLimitsOverride;
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -138,6 +181,12 @@ export const api = {
       method: "POST",
     }),
 
+  retryRun: (runId: string, payload?: RetryRunPayload) =>
+    apiFetch<{ run: RunRecord }>(`/api/runs/${encodeURIComponent(runId)}/retry`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
   approveRun: (runId: string, payload: ApproveRunPayload) =>
     apiFetch<{ run: RunRecord }>(`/api/runs/${encodeURIComponent(runId)}/approve`, {
       method: "POST",
@@ -171,6 +220,11 @@ export const api = {
       method: "POST",
     }),
 
+  loginClaudeCode: () =>
+    apiFetch<{ started: boolean; message: string; authUrl?: string }>("/api/providers/claude-code/login", {
+      method: "POST",
+    }),
+
   getInstructions: (repoPath?: string) => {
     const qs = repoPath ? `?repoPath=${encodeURIComponent(repoPath)}` : "";
     return apiFetch<InstructionsListResponse>(`/api/instructions${qs}`);
@@ -192,7 +246,33 @@ export const api = {
     const qs = search.toString();
     return apiFetch<AnalyticsSummary>(`/api/analytics${qs ? `?${qs}` : ""}`);
   },
+
+  pickDirectory: () =>
+    apiFetch<PickDirectoryResponse>("/api/fs/pick-directory", {
+      method: "POST",
+    }),
+
+  browseDirectory: (path?: string) => {
+    const qs = path ? `?path=${encodeURIComponent(path)}` : "";
+    return apiFetch<DirectoryBrowseResponse>(`/api/fs/browse${qs}`);
+  },
+
+  searchRepoFiles: (repoPath: string, q: string, limit = 30) => {
+    const search = new URLSearchParams({
+      repoPath,
+      q,
+      limit: String(limit),
+    });
+    return apiFetch<{ repoPath: string; items: RepoFileItem[] }>(`/api/repos/files?${search.toString()}`);
+  },
 };
+
+export const EFFORT_OPTIONS: readonly { id: ReasoningEffort; label: string }[] = [
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+  { id: "max", label: "Max" },
+];
 
 export const STAGE_LABELS: Record<StageName, string> = {
   scout: "Разведка",

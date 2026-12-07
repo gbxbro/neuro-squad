@@ -29,7 +29,7 @@ export const OUTCOME_RATINGS = ["accepted_as_is", "edited", "rejected"] as const
 export const OutcomeRatingSchema = z.enum(OUTCOME_RATINGS);
 export type OutcomeRating = z.infer<typeof OutcomeRatingSchema>;
 
-export const PROVIDER_IDS = ["anthropic", "openai", "google", "openai-compatible"] as const;
+export const PROVIDER_IDS = ["claude-code", "anthropic", "openai", "google", "openai-compatible"] as const;
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
@@ -37,7 +37,18 @@ export const PRESET_NAMES = ["economy", "balanced", "maximum"] as const;
 export const PresetNameSchema = z.enum(PRESET_NAMES);
 export type PresetName = z.infer<typeof PresetNameSchema>;
 
-export const SETTING_KEYS = ["model_catalog", "model_presets", "role_defaults", "repos", "limits"] as const;
+export const REASONING_EFFORTS = ["low", "medium", "high", "max"] as const;
+export const ReasoningEffortSchema = z.enum(REASONING_EFFORTS);
+export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+
+export const SETTING_KEYS = [
+  "model_catalog",
+  "model_presets",
+  "role_defaults",
+  "role_efforts",
+  "repos",
+  "limits",
+] as const;
 export const SettingKeySchema = z.enum(SETTING_KEYS);
 export type SettingKey = z.infer<typeof SettingKeySchema>;
 
@@ -172,11 +183,15 @@ export type ModelCatalogEntry = z.infer<typeof ModelCatalogEntrySchema>;
 export const RoleModelMapSchema = z.partialRecord(AgentRoleSchema, z.string().min(1));
 export type RoleModelMap = Partial<Record<AgentRole, string>>;
 
+export const RoleEffortMapSchema = z.partialRecord(AgentRoleSchema, ReasoningEffortSchema);
+export type RoleEffortMap = Partial<Record<AgentRole, ReasoningEffort>>;
+
 export const ModelPresetSchema = z.object({
   id: PresetNameSchema,
   label: z.string().min(1),
   description: z.string().optional(),
   roles: RoleModelMapSchema,
+  efforts: RoleEffortMapSchema.optional(),
 });
 export type ModelPreset = z.infer<typeof ModelPresetSchema>;
 
@@ -189,7 +204,12 @@ export const RepoEntrySchema = z.object({
 export type RepoEntry = z.infer<typeof RepoEntrySchema>;
 
 export const LimitsConfigSchema = z.object({
-  maxSteps: z.number().int().positive().default(25),
+  /** Max agent steps per stage. `null` = unlimited (безлимит). */
+  maxSteps: z.number().int().positive().nullable().default(25),
+  /** Max output tokens per LLM response. `null` = model default / unlimited. */
+  maxOutputTokens: z.number().int().positive().nullable().default(null),
+  /** Max total run budget in USD. `null` = unlimited. */
+  maxBudgetUsd: z.number().positive().nullable().default(null),
   maxGateRetries: z.number().int().positive().default(3),
   maxReviewRounds: z.number().int().positive().default(2),
   maxConcurrentGates: z.number().int().positive().default(1),
@@ -197,11 +217,22 @@ export const LimitsConfigSchema = z.object({
 });
 export type LimitsConfig = z.infer<typeof LimitsConfigSchema>;
 
+export const RunLimitsOverrideSchema = LimitsConfigSchema.pick({
+  maxSteps: true,
+  maxOutputTokens: true,
+  maxBudgetUsd: true,
+  maxGateRetries: true,
+  maxReviewRounds: true,
+}).partial();
+export type RunLimitsOverride = z.infer<typeof RunLimitsOverrideSchema>;
+
 export interface ProviderStatus {
   provider: ProviderId;
   configured: boolean;
   maskedKey: string | null;
   baseUrl?: string | null;
+  authMethod?: string | null;
+  accountLabel?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,6 +256,7 @@ export const RunStreamEventSchema = z.discriminatedUnion("type", [
     stage: StageNameSchema,
     attempt: z.number().int().positive(),
     modelId: z.string().optional(),
+    effort: ReasoningEffortSchema.optional(),
     ts: z.string().min(1),
   }),
   z.object({
@@ -249,6 +281,13 @@ export const RunStreamEventSchema = z.discriminatedUnion("type", [
     runId: z.string().min(1),
     stage: StageNameSchema,
     text: z.string(),
+    ts: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("status"),
+    runId: z.string().min(1),
+    stage: StageNameSchema,
+    message: z.string().min(1),
     ts: z.string().min(1),
   }),
   z.object({
@@ -481,14 +520,23 @@ export interface ResolvedModel {
 export interface RunAgentOptions<TOutput = string> {
   role: AgentRole;
   modelId: string;
+  reasoningEffort?: ReasoningEffort;
+  cwd?: string;
+  access?: AgentAccess;
   system: string;
   prompt: string;
   tools?: Record<string, unknown>;
-  maxSteps?: number;
+  /** Max steps/turns for this agent run. `null` = unlimited. */
+  maxSteps?: number | null;
+  /** Max output tokens per model response. `null` = provider default. */
+  maxOutputTokens?: number | null;
+  /** Max USD budget for this call (enforced by Claude Code CLI & pipeline). `null` = unlimited. */
+  maxBudgetUsd?: number | null;
   outputSchema?: z.ZodType<TOutput>;
   signal?: AbortSignal;
   onTextDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
+  onStatus?: (message: string) => void;
   onToolCall?: (toolName: string, args: unknown, callId?: string) => void;
   onToolResult?: (toolName: string, result: unknown, callId?: string) => void;
 }

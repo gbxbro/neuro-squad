@@ -1,12 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { createRunStore, DEFAULT_DB_PATH } from "./db";
 import { createWorkspace } from "./gate";
-import { createLlmRunner, DEFAULT_MODEL_CATALOG, DEFAULT_MODEL_PRESETS } from "./llm";
+import {
+  createLlmRunner,
+  DEFAULT_MODEL_CATALOG,
+  DEFAULT_MODEL_PRESETS,
+  DEFAULT_ROLE_EFFORTS,
+  startClaudeCodeOAuthLogin,
+} from "./llm";
 import { DEFAULT_AGENTS_DIR, DEFAULT_SKILLS_DIR, loadAgents, loadSkills, parseMarkdownFrontmatter } from "./loader";
 import { MODE_LIST } from "./modes";
 import { DEFAULT_RUNS_ROOT, OrchestratorEventBus } from "./pipeline";
@@ -22,7 +29,9 @@ import {
   PlanSchema,
   PresetNameSchema,
   RepoEntrySchema,
+  RoleEffortMapSchema,
   RoleModelMapSchema,
+  RunLimitsOverrideSchema,
   RunStatusSchema,
   SkillFrontmatterSchema,
   StageNameSchema,
@@ -31,6 +40,7 @@ import {
   type ModelCatalogEntry,
   type ModelPreset,
   type RepoEntry,
+  type RoleEffortMap,
   type RoleModelMap,
   type RunStore,
   type RunStreamEvent,
@@ -52,6 +62,8 @@ const CreateRunBodySchema = z.object({
   baseBranch: z.string().trim().min(1).optional(),
   presetId: PresetNameSchema.optional(),
   modelOverrides: RoleModelMapSchema.optional(),
+  effortOverrides: RoleEffortMapSchema.optional(),
+  limitsOverride: RunLimitsOverrideSchema.optional(),
   extraPinnedSkills: z.array(z.string().min(1)).optional(),
   startFromStage: StageNameSchema.optional(),
   approvedPlan: PlanSchema.optional(),
@@ -72,7 +84,18 @@ const HandoffRunBodySchema = z
     prompt: z.string().trim().min(1).optional(),
     presetId: PresetNameSchema.optional(),
     modelOverrides: RoleModelMapSchema.optional(),
+    effortOverrides: RoleEffortMapSchema.optional(),
+    limitsOverride: RunLimitsOverrideSchema.optional(),
     extraPinnedSkills: z.array(z.string().min(1)).optional(),
+  })
+  .default({});
+
+const RetryRunBodySchema = z
+  .object({
+    presetId: PresetNameSchema.optional(),
+    modelOverrides: RoleModelMapSchema.optional(),
+    effortOverrides: RoleEffortMapSchema.optional(),
+    limitsOverride: RunLimitsOverrideSchema.optional(),
   })
   .default({});
 
@@ -88,6 +111,7 @@ const UpdateSettingsBodySchema = z
     model_catalog: z.array(ModelCatalogEntrySchema).optional(),
     model_presets: z.array(ModelPresetSchema).optional(),
     role_defaults: RoleModelMapSchema.optional(),
+    role_efforts: RoleEffortMapSchema.optional(),
     repos: z.array(RepoEntrySchema).optional(),
     limits: LimitsConfigSchema.partial().optional(),
   })
@@ -121,9 +145,19 @@ function formatZodError(err: z.ZodError): string {
 }
 
 function buildSettingsResponse(store: RunStore) {
-  const catalog = store.getSetting<ModelCatalogEntry[]>("model_catalog") ?? [...DEFAULT_MODEL_CATALOG];
+  const storedCatalog = store.getSetting<ModelCatalogEntry[]>("model_catalog");
+  const claudeCodeDefaults = DEFAULT_MODEL_CATALOG.filter((m) => m.provider === "claude-code");
+  const catalog = storedCatalog
+    ? storedCatalog.some((m) => m.provider === "claude-code")
+      ? storedCatalog
+      : [...claudeCodeDefaults, ...storedCatalog]
+    : [...DEFAULT_MODEL_CATALOG];
   const presets = store.getSetting<ModelPreset[]>("model_presets") ?? [...DEFAULT_MODEL_PRESETS];
   const roleDefaults = store.getSetting<RoleModelMap>("role_defaults") ?? {};
+  const roleEfforts: RoleEffortMap = {
+    ...DEFAULT_ROLE_EFFORTS,
+    ...(store.getSetting<RoleEffortMap>("role_efforts") ?? {}),
+  };
   const repos = store.getSetting<RepoEntry[]>("repos") ?? [];
   const limits = LimitsConfigSchema.parse(store.getSetting("limits") ?? {});
 
@@ -131,6 +165,7 @@ function buildSettingsResponse(store: RunStore) {
     model_catalog: catalog,
     model_presets: presets,
     role_defaults: roleDefaults,
+    role_efforts: roleEfforts,
     repos,
     limits,
   };
@@ -217,6 +252,8 @@ export function createApp(deps: ServerDeps): Hono {
       baseBranch: body.baseBranch,
       presetId: body.presetId,
       modelOverrides: body.modelOverrides,
+      effortOverrides: body.effortOverrides,
+      limitsOverride: body.limitsOverride,
       extraPinnedSkills: body.extraPinnedSkills,
       startFromStage: body.startFromStage,
       approvedPlan: body.approvedPlan,
@@ -231,6 +268,23 @@ export function createApp(deps: ServerDeps): Hono {
     if (!run) {
       return c.json({ error: `Run not found: ${id}` }, 404);
     }
+    return c.json({ run });
+  });
+
+  app.post("/api/runs/:id/retry", async (c) => {
+    const id = c.req.param("id");
+    let raw: unknown = {};
+    try {
+      const text = await c.req.text();
+      if (text.trim()) {
+        raw = JSON.parse(text);
+      }
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+
+    const body = RetryRunBodySchema.parse(raw);
+    const run = deps.runManager.retryRun(id, body);
     return c.json({ run });
   });
 
@@ -448,6 +502,9 @@ export function createApp(deps: ServerDeps): Hono {
     if (body.role_defaults !== undefined) {
       deps.store.setSetting("role_defaults", body.role_defaults);
     }
+    if (body.role_efforts !== undefined) {
+      deps.store.setSetting("role_efforts", body.role_efforts);
+    }
     if (body.repos !== undefined) {
       deps.store.setSetting("repos", body.repos);
     }
@@ -463,17 +520,41 @@ export function createApp(deps: ServerDeps): Hono {
     return c.json({ providers: deps.llm.getProviderStatuses() });
   });
 
+  app.post("/api/providers/claude-code/login", async (c) => {
+    const res = await startClaudeCodeOAuthLogin();
+    if (!res.started) {
+      return c.json({ error: res.message }, 400);
+    }
+    return c.json(res);
+  });
+
   app.post("/api/providers/check", (c) => {
     const checkedAt = new Date().toISOString();
-    const providers = deps.llm.getProviderStatuses().map((p) => ({
-      ...p,
-      checkedAt,
-      message: p.configured
-        ? p.provider === "openai-compatible"
-          ? `Endpoint configured (${p.baseUrl})`
-          : `API key detected (${p.maskedKey})`
-        : "Not configured in .env",
-    }));
+    const providers = deps.llm.getProviderStatuses().map((p) => {
+      let message: string;
+      if (p.provider === "claude-code") {
+        if (p.configured) {
+          message = `OAuth подключён${p.accountLabel ? ` (${p.accountLabel})` : ""}`;
+        } else if (p.baseUrl) {
+          message = `CLI найден (${p.baseUrl}) — нажмите «Войти через Claude OAuth»`;
+        } else {
+          message = "Claude Code CLI не найден";
+        }
+      } else if (p.configured) {
+        message =
+          p.provider === "openai-compatible"
+            ? `Endpoint configured (${p.baseUrl})`
+            : `API key detected (${p.maskedKey})`;
+      } else {
+        message = "Not configured in .env";
+      }
+
+      return {
+        ...p,
+        checkedAt,
+        message,
+      };
+    });
     return c.json({ providers, checkedAt });
   });
 
@@ -535,6 +616,230 @@ export function createApp(deps: ServerDeps): Hono {
     writeFileSync(filePath, body.raw, "utf8");
 
     return c.json({ type, id, frontmatter, content, raw: body.raw });
+  });
+
+  // -------------------------------------------------------------------------
+  // Local Filesystem Directory Picker & Repo File Autocomplete (@mentions)
+  // -------------------------------------------------------------------------
+
+  const IGNORED_INDEX_DIRS = new Set([
+    ".git",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".cache",
+    "coverage",
+    ".runs",
+    ".venv",
+    "__pycache__",
+  ]);
+
+  interface RepoFileItem {
+    path: string;
+    type: "file" | "dir";
+  }
+
+  const repoFileCache = new Map<string, { ts: number; items: RepoFileItem[] }>();
+  const REPO_FILE_CACHE_TTL_MS = 15_000;
+  const MAX_INDEXED_REPO_ITEMS = 4_000;
+
+  function getIndexedRepoItems(repoPath: string): RepoFileItem[] {
+    const abs = resolve(repoPath);
+    const cached = repoFileCache.get(abs);
+    if (cached && Date.now() - cached.ts < REPO_FILE_CACHE_TTL_MS) {
+      return cached.items;
+    }
+
+    const items: RepoFileItem[] = [];
+    const queue: string[] = [""];
+
+    while (queue.length > 0 && items.length < MAX_INDEXED_REPO_ITEMS) {
+      const relDir = queue.shift()!;
+      const fullDir = relDir ? join(abs, relDir) : abs;
+      let entries;
+      try {
+        entries = readdirSync(fullDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      entries.sort((a, b) => {
+        if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+      for (const entry of entries) {
+        if (items.length >= MAX_INDEXED_REPO_ITEMS) break;
+        if (IGNORED_INDEX_DIRS.has(entry.name)) continue;
+        if (entry.name.startsWith(".") && entry.name !== ".env.example" && entry.name !== ".agents") continue;
+
+        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          items.push({ path: relPath, type: "dir" });
+          queue.push(relPath);
+        } else if (entry.isFile()) {
+          items.push({ path: relPath, type: "file" });
+        }
+      }
+    }
+
+    repoFileCache.set(abs, { ts: Date.now(), items });
+    return items;
+  }
+
+  app.get("/api/repos/files", (c) => {
+    const repoPath = c.req.query("repoPath")?.trim();
+    const q = (c.req.query("q") ?? "").trim().toLowerCase();
+    const limitParam = Number(c.req.query("limit") ?? 40);
+    const limit = Number.isFinite(limitParam) ? Math.min(100, Math.max(1, limitParam)) : 40;
+
+    if (!repoPath) {
+      return c.json({ error: "Missing repoPath query parameter" }, 400);
+    }
+
+    const abs = resolve(repoPath);
+    if (!existsSync(abs) || !statSync(abs).isDirectory()) {
+      return c.json({ error: `Директория не найдена: ${repoPath}` }, 404);
+    }
+
+    const allItems = getIndexedRepoItems(abs);
+    let matched: RepoFileItem[];
+
+    if (!q) {
+      // Show top-level directories and files first
+      matched = allItems
+        .slice()
+        .sort((a, b) => {
+          const depthA = a.path.split("/").length;
+          const depthB = b.path.split("/").length;
+          if (depthA !== depthB) return depthA - depthB;
+          if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+          return a.path.localeCompare(b.path);
+        })
+        .slice(0, limit);
+    } else {
+      const scored: Array<{ item: RepoFileItem; score: number }> = [];
+      for (const item of allItems) {
+        const lowerPath = item.path.toLowerCase();
+        const lowerBase = basename(lowerPath);
+        let score = 0;
+        if (lowerBase === q) score = 100;
+        else if (lowerBase.startsWith(q)) score = 80;
+        else if (lowerPath.startsWith(q)) score = 70;
+        else if (lowerBase.includes(q)) score = 50;
+        else if (lowerPath.includes(q)) score = 30;
+        else continue;
+
+        if (item.type === "dir") score += 4;
+        // Prefer shallower paths when scores tie
+        score -= item.path.split("/").length * 0.5;
+        scored.push({ item, score });
+      }
+      scored.sort((a, b) => b.score - a.score || a.item.path.localeCompare(b.item.path));
+      matched = scored.slice(0, limit).map((s) => s.item);
+    }
+
+    return c.json({ repoPath: abs, items: matched });
+  });
+
+  app.get("/api/fs/browse", (c) => {
+    const home = homedir();
+    const rawPath = c.req.query("path")?.trim();
+    const targetPath = rawPath ? resolve(rawPath.replace(/^~(?=$|\/)/, home)) : home;
+
+    if (!existsSync(targetPath) || !statSync(targetPath).isDirectory()) {
+      return c.json({ error: `Папка не найдена: ${targetPath}` }, 404);
+    }
+
+    const parent = dirname(targetPath);
+    const parentPath = parent !== targetPath ? parent : null;
+
+    const entries: Array<{ name: string; path: string; isGitRepo: boolean }> = [];
+    try {
+      const rawEntries = readdirSync(targetPath, { withFileTypes: true });
+      for (const entry of rawEntries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith(".")) continue;
+        const full = join(targetPath, entry.name);
+        entries.push({
+          name: entry.name,
+          path: full,
+          isGitRepo: existsSync(join(full, ".git")),
+        });
+      }
+    } catch {
+      return c.json({ error: `Нет доступа к папке: ${targetPath}` }, 403);
+    }
+
+    entries.sort((a, b) => {
+      if (a.isGitRepo !== b.isGitRepo) return a.isGitRepo ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    const quickCandidates = [
+      { name: "Desktop", path: join(home, "Desktop") },
+      { name: "Projects", path: join(home, "Projects") },
+      { name: "Documents", path: join(home, "Documents") },
+      { name: "Home", path: home },
+    ];
+    const quickLinks = quickCandidates.filter((q) => existsSync(q.path));
+
+    return c.json({
+      currentPath: targetPath,
+      currentName: basename(targetPath) || targetPath,
+      isGitRepo: existsSync(join(targetPath, ".git")),
+      parentPath,
+      homePath: home,
+      quickLinks,
+      entries,
+    });
+  });
+
+  app.post("/api/fs/pick-directory", async (c) => {
+    if (process.platform !== "darwin") {
+      return c.json({
+        cancelled: true,
+        unsupported: true,
+        path: null,
+        message: "Системный выбор папки поддерживается на macOS. Используйте встроенный «Обзор...».",
+      });
+    }
+
+    const proc = Bun.spawn(
+      [
+        "osascript",
+        "-e",
+        'POSIX path of (choose folder with prompt "Выберите директорию проекта")',
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+
+    const [stdoutText, stderrText, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+
+    if (exitCode !== 0) {
+      // User clicked Cancel (-128) or dialog closed
+      const isCancel = stderrText.includes("-128") || stderrText.toLowerCase().includes("cancel");
+      return c.json({
+        cancelled: true,
+        path: null,
+        message: isCancel ? "Выбор отменён" : stderrText.trim() || "Не удалось открыть диалог выбора папки",
+      });
+    }
+
+    const picked = stdoutText.trim().replace(/\/+$/, "") || "/";
+    return c.json({
+      cancelled: false,
+      path: picked,
+      name: basename(picked) || picked,
+      isGitRepo: existsSync(join(picked, ".git")),
+    });
   });
 
   // -------------------------------------------------------------------------

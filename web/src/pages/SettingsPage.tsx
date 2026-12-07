@@ -1,8 +1,12 @@
 import {
 	CheckCircle2,
+	ExternalLink,
 	FileCode,
 	FolderGit2,
+	FolderOpen,
+	FolderSearch,
 	KeyRound,
+	LogIn,
 	Plus,
 	RefreshCw,
 	Save,
@@ -10,7 +14,7 @@ import {
 	Sliders,
 	Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRole } from "../../../core/modes";
 import type {
 	LimitsConfig,
@@ -18,13 +22,62 @@ import type {
 	ModelPreset,
 	ProviderId,
 	ProviderStatus,
+	ReasoningEffort,
 	RepoEntry,
+	RoleEffortMap,
 	RoleModelMap,
 } from "../../../core/types";
-import { api, type InstructionsListResponse, type ProviderCheckEntry, type SettingsResponse } from "../api/client";
+import {
+	api,
+	EFFORT_OPTIONS,
+	type InstructionsListResponse,
+	type ProviderCheckEntry,
+	type SettingsResponse,
+} from "../api/client";
+import { DirectoryPickerModal } from "../components/DirectoryPickerModal";
 
 const ROLES: readonly AgentRole[] = ["scout", "researcher", "planner", "coder", "reviewer"];
-const PROVIDERS: readonly ProviderId[] = ["anthropic", "openai", "google", "openai-compatible"];
+const PROVIDERS: readonly ProviderId[] = ["claude-code", "anthropic", "openai", "google", "openai-compatible"];
+
+const PROVIDER_META: Record<
+	ProviderId,
+	{ label: string; envVar: string; keyUrl?: string; keyLabel?: string; hint: string }
+> = {
+	"claude-code": {
+		label: "Claude Pro/Max (OAuth)",
+		envVar: "CLAUDE_CLI_PATH (опционально)",
+		hint:
+			"Подписка Claude Pro/Max ($20/мес) через официальный Claude Code OAuth — как в Zed. Без API-ключа и доп. оплаты.",
+	},
+	anthropic: {
+		label: "anthropic (API)",
+		envVar: "ANTHROPIC_API_KEY",
+		keyUrl: "https://platform.claude.com/keys/api-keys",
+		keyLabel: "platform.claude.com/keys/api-keys",
+		hint: "Claude Haiku/Sonnet/Opus 5.5, Fable 5.2 (отдельный API-баланс Console)",
+	},
+	openai: {
+		label: "openai (API)",
+		envVar: "OPENAI_API_KEY",
+		keyUrl: "https://platform.openai.com/api-keys",
+		keyLabel: "platform.openai.com/api-keys",
+		hint: "GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol/Astra",
+	},
+	google: {
+		label: "google (API)",
+		envVar: "GOOGLE_GENERATIVE_AI_API_KEY",
+		keyUrl: "https://aistudio.google.com/api-keys",
+		keyLabel: "aistudio.google.com/api-keys",
+		hint: "Gemini 3.5/3.8 Flash, Gemini 4 Hydrogen/Neon/Carbon (есть Free Tier)",
+	},
+	"openai-compatible": {
+		label: "openai-compatible",
+		envVar: "OPENAI_COMPATIBLE_BASE_URL",
+		keyUrl: "https://openrouter.ai/settings/keys",
+		keyLabel: "openrouter.ai/settings/keys",
+		hint: "OpenRouter (https://openrouter.ai/api/v1) или локальный Ollama",
+	},
+};
 
 type SettingsSection = "providers" | "models" | "repos" | "limits" | "instructions";
 
@@ -34,6 +87,8 @@ export function SettingsPage() {
 	const [providers, setProviders] = useState<ProviderStatus[]>([]);
 	const [providerChecks, setProviderChecks] = useState<Record<string, ProviderCheckEntry>>({});
 	const [checkingProviders, setCheckingProviders] = useState(false);
+	const [loggingInClaude, setLoggingInClaude] = useState(false);
+	const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
 	const [instructions, setInstructions] = useState<InstructionsListResponse | null>(null);
 	const [docType, setDocType] = useState<"agents" | "skills">("agents");
@@ -48,18 +103,31 @@ export function SettingsPage() {
 		inputCostPer1M: string;
 		outputCostPer1M: string;
 	}>({
-		provider: "anthropic",
+		provider: "claude-code",
 		model: "",
 		label: "",
-		inputCostPer1M: "1",
-		outputCostPer1M: "5",
+		inputCostPer1M: "0",
+		outputCostPer1M: "0",
 	});
 
 	const [newRepo, setNewRepo] = useState({ name: "", path: "", defaultBranch: "main" });
+	const [pickingRepoDir, setPickingRepoDir] = useState(false);
+	const [showRepoDirBrowser, setShowRepoDirBrowser] = useState(false);
 
 	const [saving, setSaving] = useState(false);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+
+	const stopOAuthPolling = useCallback(() => {
+		if (pollTimerRef.current) {
+			clearInterval(pollTimerRef.current);
+			pollTimerRef.current = null;
+		}
+	}, []);
+
+	useEffect(() => {
+		return () => stopOAuthPolling();
+	}, [stopOAuthPolling]);
 
 	const loadAll = useCallback(async () => {
 		try {
@@ -132,6 +200,52 @@ export function SettingsPage() {
 		}
 	};
 
+	const handleClaudeOAuthLogin = async () => {
+		setLoggingInClaude(true);
+		setError(null);
+		setNotice(null);
+		stopOAuthPolling();
+		try {
+			const res = await api.loginClaudeCode();
+			setNotice(res.message);
+
+			let attempts = 0;
+			pollTimerRef.current = setInterval(() => {
+				attempts += 1;
+				api
+					.checkProviders()
+					.then((checked) => {
+						setProviders(checked.providers);
+						const map: Record<string, ProviderCheckEntry> = {};
+						for (const entry of checked.providers) {
+							map[entry.provider] = entry;
+						}
+						setProviderChecks(map);
+						const cc = checked.providers.find((p) => p.provider === "claude-code");
+						if (cc?.configured) {
+							stopOAuthPolling();
+							setLoggingInClaude(false);
+							setNotice(
+								`Claude Pro/Max OAuth подключён${cc.accountLabel ? ` (${cc.accountLabel})` : ""}! Выберите модели «Claude Sonnet/Opus (Подписка OAuth)» при запуске задачи.`,
+							);
+						} else if (attempts >= 24) {
+							stopOAuthPolling();
+							setLoggingInClaude(false);
+						}
+					})
+					.catch(() => {
+						if (attempts >= 24) {
+							stopOAuthPolling();
+							setLoggingInClaude(false);
+						}
+					});
+			}, 2500);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Не удалось запустить Claude OAuth");
+			setLoggingInClaude(false);
+		}
+	};
+
 	const handleAddModel = async () => {
 		if (!settings) return;
 		if (!newModel.model.trim() || !newModel.label.trim()) {
@@ -169,6 +283,12 @@ export function SettingsPage() {
 		setSettings({ ...settings, role_defaults: next });
 	};
 
+	const handleUpdateRoleEffort = (role: AgentRole, effort: ReasoningEffort) => {
+		if (!settings) return;
+		const next: RoleEffortMap = { ...settings.role_efforts, [role]: effort };
+		setSettings({ ...settings, role_efforts: next });
+	};
+
 	const handleUpdatePresetRole = (presetIdx: number, role: AgentRole, modelId: string) => {
 		if (!settings) return;
 		const nextPresets: ModelPreset[] = settings.model_presets.map((p, idx) => {
@@ -180,6 +300,16 @@ export function SettingsPage() {
 				delete roles[role];
 			}
 			return { ...p, roles };
+		});
+		setSettings({ ...settings, model_presets: nextPresets });
+	};
+
+	const handleUpdatePresetEffort = (presetIdx: number, role: AgentRole, effort: ReasoningEffort) => {
+		if (!settings) return;
+		const nextPresets: ModelPreset[] = settings.model_presets.map((p, idx) => {
+			if (idx !== presetIdx) return p;
+			const efforts: RoleEffortMap = { ...(p.efforts ?? {}), [role]: effort };
+			return { ...p, efforts };
 		});
 		setSettings({ ...settings, model_presets: nextPresets });
 	};
@@ -205,14 +335,56 @@ export function SettingsPage() {
 		await saveSettingsPatch({ repos: settings.repos.filter((r) => r.id !== id) }, "Репозиторий удалён из списка.");
 	};
 
+	const handlePickRepoDirectory = async () => {
+		setPickingRepoDir(true);
+		setError(null);
+		try {
+			const res = await api.pickDirectory();
+			if (res.unsupported) {
+				setShowRepoDirBrowser(true);
+				return;
+			}
+			if (!res.cancelled && res.path) {
+				setNewRepo((prev) => ({
+					...prev,
+					path: res.path!,
+					name: prev.name.trim() || res.name || res.path!.split("/").filter(Boolean).at(-1) || "",
+				}));
+			}
+		} catch {
+			setShowRepoDirBrowser(true);
+		} finally {
+			setPickingRepoDir(false);
+		}
+	};
+
 	const handleLimitChange = (field: keyof LimitsConfig, value: string) => {
 		if (!settings) return;
-		const num = Math.max(1, Number(value) || 1);
+		const rawNum = Number(value);
+		const num =
+			field === "maxBudgetUsd"
+				? Math.max(0.05, Number.isFinite(rawNum) && rawNum > 0 ? rawNum : 0.05)
+				: Math.max(1, Number.isFinite(rawNum) && rawNum >= 1 ? Math.floor(rawNum) : 1);
 		setSettings({
 			...settings,
 			limits: {
 				...settings.limits,
 				[field]: num,
+			},
+		});
+	};
+
+	const handleToggleNullableLimit = (
+		field: "maxSteps" | "maxOutputTokens" | "maxBudgetUsd",
+		unlimited: boolean,
+		fallbackValue: number,
+	) => {
+		if (!settings) return;
+		setSettings({
+			...settings,
+			limits: {
+				...settings.limits,
+				[field]: unlimited ? null : fallbackValue,
 			},
 		});
 	};
@@ -263,8 +435,8 @@ export function SettingsPage() {
 						<h1 style={{ margin: 0, fontSize: 20 }}>Настройки оркестратора</h1>
 					</div>
 					<div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-						API-ключи читаются только из `.env`; конфиги и тарифы хранятся в SQLite; промпты и скиллы — в Git (`agents/*.md`,
-						`skills/*.md`).
+						Подписка Claude Pro/Max работает через официальный OAuth (как в Zed); API-ключи читаются только из `.env`; промпты
+						и скиллы — в Git (`agents/*.md`, `skills/*.md`).
 					</div>
 				</div>
 			</div>
@@ -276,7 +448,7 @@ export function SettingsPage() {
 					onClick={() => setSection("providers")}
 				>
 					<KeyRound size={13} />
-					Провайдеры (.env)
+					Провайдеры и OAuth
 				</button>
 				<button
 					type="button"
@@ -320,14 +492,15 @@ export function SettingsPage() {
 				</div>
 			)}
 
-			{/* 1. Providers (.env) */}
+			{/* 1. Providers & OAuth */}
 			{section === "providers" && (
 				<div className="chart-card" style={{ gap: 14 }}>
 					<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 						<div>
-							<div className="chart-title">Статус провайдеров из .env</div>
+							<div className="chart-title">Провайдеры (OAuth и .env)</div>
 							<div className="chart-subtitle">
-								Секреты никогда не сохраняются в SQLite и не передаются целиком во фронтенд.
+								Токены и секреты никогда не сохраняются в SQLite и не передаются во фронтенд. После правки `.env` перезапустите
+								сервер.
 							</div>
 						</div>
 						<button
@@ -344,21 +517,89 @@ export function SettingsPage() {
 					<div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 10 }}>
 						{providers.map((p) => {
 							const check = providerChecks[p.provider];
+							const meta = PROVIDER_META[p.provider];
+							const isClaudeCode = p.provider === "claude-code";
+
 							return (
 								<div
 									key={p.provider}
 									className="stream-card"
-									style={{ padding: 14, display: "flex", flexDirection: "column", gap: 6 }}
+									style={{
+										padding: 14,
+										display: "flex",
+										flexDirection: "column",
+										gap: 6,
+										gridColumn: isClaudeCode ? "1 / -1" : undefined,
+										borderColor: isClaudeCode ? "rgba(99, 102, 241, 0.45)" : undefined,
+									}}
 								>
-									<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-										<strong className="mono">{p.provider}</strong>
+									<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+										<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+											<strong className="mono">{meta.label}</strong>
+											{isClaudeCode && p.baseUrl && (
+												<span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+													· {p.baseUrl}
+												</span>
+											)}
+										</div>
 										<span className={`badge ${p.configured ? "badge-ready" : "badge-stopped"}`}>
-											{p.configured ? "Подключён" : "Не задан"}
+											{p.configured ? "Подключён" : isClaudeCode ? "Нужен вход" : "Не задан"}
 										</span>
 									</div>
-									<div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-										{p.maskedKey ?? p.baseUrl ?? "Задайте ключ в .env"}
-									</div>
+
+									{isClaudeCode ? (
+										<div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+											{p.configured
+												? `OAuth активен: ${p.accountLabel ?? "Claude Pro/Max"}`
+												: p.baseUrl
+													? "Официальный CLI найден — войдите через браузер один раз"
+													: "CLI не найден — установите @anthropic-ai/claude-code или укажите CLAUDE_CLI_PATH"}
+										</div>
+									) : (
+										<div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+											{p.maskedKey ?? p.baseUrl ?? `Задайте ${meta.envVar} в .env`}
+										</div>
+									)}
+
+									<div style={{ fontSize: 11, color: "var(--text-muted)" }}>{meta.hint}</div>
+
+									{isClaudeCode ? (
+										<div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+											<button
+												type="button"
+												className={`btn btn-sm ${p.configured ? "" : "btn-primary"}`}
+												disabled={loggingInClaude || !p.baseUrl}
+												onClick={() => void handleClaudeOAuthLogin()}
+											>
+												<LogIn size={13} />
+												{loggingInClaude
+													? "Ожидание входа в браузере..."
+													: p.configured
+														? "Переавторизоваться через OAuth"
+														: "Войти через Claude OAuth"}
+											</button>
+										</div>
+									) : (
+										meta.keyUrl && (
+											<a
+												href={meta.keyUrl}
+												target="_blank"
+												rel="noreferrer"
+												style={{
+													display: "inline-flex",
+													alignItems: "center",
+													gap: 5,
+													fontSize: 12,
+													color: "#818cf8",
+													textDecoration: "none",
+													marginTop: 2,
+												}}
+											>
+												<ExternalLink size={12} />
+												<span>Получить ключ: {meta.keyLabel}</span>
+											</a>
+										)
+									)}
 									{check && <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{check.message}</div>}
 								</div>
 							);
@@ -465,6 +706,7 @@ export function SettingsPage() {
 									void saveSettingsPatch(
 										{
 											role_defaults: settings.role_defaults,
+											role_efforts: settings.role_efforts,
 											model_presets: settings.model_presets,
 										},
 										"Матрица моделей и пресеты сохранены.",
@@ -487,43 +729,76 @@ export function SettingsPage() {
 								</tr>
 							</thead>
 							<tbody>
-								{ROLES.map((role) => (
-									<tr key={role}>
-										<td className="mono" style={{ fontWeight: 600 }}>
-											{role}
-										</td>
-										<td>
-											<select
-												className="select"
-												value={settings.role_defaults[role] ?? ""}
-												onChange={(e) => handleUpdateRoleDefault(role, e.target.value)}
-											>
-												<option value="">Из agents/{role}.md</option>
-												{catalog.map((m) => (
-													<option key={m.id} value={m.id}>
-														{m.label}
-													</option>
-												))}
-											</select>
-										</td>
-										{settings.model_presets.map((preset, pIdx) => (
-											<td key={preset.id}>
-												<select
-													className="select"
-													value={preset.roles[role] ?? ""}
-													onChange={(e) => handleUpdatePresetRole(pIdx, role, e.target.value)}
-												>
-													<option value="">—</option>
-													{catalog.map((m) => (
-														<option key={m.id} value={m.id}>
-															{m.label}
-														</option>
-													))}
-												</select>
+								{ROLES.map((role) => {
+									const agentDefaultId = instructions?.agents.find((a) => a.id === role)?.defaultModel;
+									const agentDefaultLabel =
+										catalog.find((m) => m.id === agentDefaultId)?.label ?? agentDefaultId ?? `agents/${role}.md`;
+									return (
+										<tr key={role}>
+											<td className="mono" style={{ fontWeight: 600 }}>
+												{role}
 											</td>
-										))}
-									</tr>
-								))}
+											<td>
+												<div className="matrix-cell-stack">
+													<select
+														className="select select-compact"
+														value={settings.role_defaults[role] ?? ""}
+														onChange={(e) => handleUpdateRoleDefault(role, e.target.value)}
+													>
+														<option value="">По файлу: {agentDefaultLabel}</option>
+														{catalog.map((m) => (
+															<option key={m.id} value={m.id}>
+																{m.label}
+															</option>
+														))}
+													</select>
+													<select
+														className="select select-compact mono"
+														aria-label={`Effort по умолчанию для ${role}`}
+														value={settings.role_efforts[role] ?? "medium"}
+														onChange={(e) => handleUpdateRoleEffort(role, e.target.value as ReasoningEffort)}
+													>
+														{EFFORT_OPTIONS.map((opt) => (
+															<option key={opt.id} value={opt.id}>
+																Effort: {opt.label}
+															</option>
+														))}
+													</select>
+												</div>
+											</td>
+											{settings.model_presets.map((preset, pIdx) => (
+												<td key={preset.id}>
+													<div className="matrix-cell-stack">
+														<select
+															className="select select-compact"
+															value={preset.roles[role] ?? ""}
+															onChange={(e) => handleUpdatePresetRole(pIdx, role, e.target.value)}
+														>
+															{!preset.roles[role] && <option value="">—</option>}
+															{catalog.map((m) => (
+																<option key={m.id} value={m.id}>
+																	{m.label}
+																</option>
+															))}
+														</select>
+														<select
+															className="select select-compact mono"
+															aria-label={`Effort для ${role} в пресете ${preset.label}`}
+															value={preset.efforts?.[role] ?? settings.role_efforts[role] ?? "medium"}
+															onChange={(e) => handleUpdatePresetEffort(pIdx, role, e.target.value as ReasoningEffort)}
+														>
+															{EFFORT_OPTIONS.map((opt) => (
+																<option key={opt.id} value={opt.id}>
+																	Effort: {opt.label}
+																</option>
+															))}
+														</select>
+													</div>
+												</td>
+											))}
+										</tr>
+									);
+								})}
 							</tbody>
 						</table>
 					</div>
@@ -571,67 +846,158 @@ export function SettingsPage() {
 						</table>
 					)}
 
-					<div
-						style={{
-							display: "grid",
-							gridTemplateColumns: "1fr 2fr 120px auto",
-							gap: 8,
-							alignItems: "center",
-						}}
-					>
-						<input
-							className="input"
-							placeholder="Название (напр. Web App)"
-							value={newRepo.name}
-							onChange={(e) => setNewRepo({ ...newRepo, name: e.target.value })}
-						/>
-						<input
-							className="input mono"
-							placeholder="/Users/you/projects/web-app"
-							value={newRepo.path}
-							onChange={(e) => setNewRepo({ ...newRepo, path: e.target.value })}
-						/>
-						<input
-							className="input mono"
-							placeholder="main"
-							value={newRepo.defaultBranch}
-							onChange={(e) => setNewRepo({ ...newRepo, defaultBranch: e.target.value })}
-						/>
-						<button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => void handleAddRepo()}>
-							<Plus size={13} />
-							Добавить
-						</button>
+					<div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+						<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+							<button
+								type="button"
+								className="btn btn-sm"
+								disabled={pickingRepoDir}
+								onClick={() => void handlePickRepoDirectory()}
+							>
+								<FolderOpen size={13} />
+								{pickingRepoDir ? "Выбор папки..." : "Выбрать папку (Finder)"}
+							</button>
+							<button type="button" className="btn btn-sm" onClick={() => setShowRepoDirBrowser(true)}>
+								<FolderSearch size={13} />
+								Обзор папок
+							</button>
+							<span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+								Название и путь подставятся автоматически
+							</span>
+						</div>
+
+						<div
+							style={{
+								display: "grid",
+								gridTemplateColumns: "1fr 2fr 120px auto",
+								gap: 8,
+								alignItems: "center",
+							}}
+						>
+							<input
+								className="input"
+								placeholder="Название (напр. Web App)"
+								value={newRepo.name}
+								onChange={(e) => setNewRepo({ ...newRepo, name: e.target.value })}
+							/>
+							<input
+								className="input mono"
+								placeholder="Выберите папку кнопкой выше или введите путь"
+								value={newRepo.path}
+								onChange={(e) => setNewRepo({ ...newRepo, path: e.target.value })}
+							/>
+							<input
+								className="input mono"
+								placeholder="main"
+								value={newRepo.defaultBranch}
+								onChange={(e) => setNewRepo({ ...newRepo, defaultBranch: e.target.value })}
+							/>
+							<button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => void handleAddRepo()}>
+								<Plus size={13} />
+								Добавить
+							</button>
+						</div>
 					</div>
 				</div>
 			)}
 
 			{/* 4. Limits & TTL */}
 			{section === "limits" && settings && (
-				<div className="chart-card" style={{ maxWidth: 640, gap: 14 }}>
+				<div className="chart-card" style={{ maxWidth: 740, gap: 14 }}>
 					<div>
-						<div className="chart-title">Лимиты выполнения и TTL очистки</div>
-						<div className="chart-subtitle">Ограничения предохранителей пайплайна и срок хранения старых `trace.jsonl`.</div>
+						<div className="chart-title">Лимиты выполнения по умолчанию и TTL очистки</div>
+						<div className="chart-subtitle">
+							Эти значения подставляются в новые задачи (их можно переопределить при запуске каждой задачи).
+						</div>
 					</div>
 
-					<div className="form-grid-2">
-						<div className="field-group">
-							<label className="field-label" htmlFor="lim-steps">
-								Макс. шагов агента (`maxSteps`)
-							</label>
+					<div className="limits-grid">
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-steps">
+									Макс. шагов агента (`maxSteps`)
+								</label>
+								<label className="unlimited-toggle">
+									<input
+										type="checkbox"
+										checked={settings.limits.maxSteps === null}
+										onChange={(e) => handleToggleNullableLimit("maxSteps", e.target.checked, 25)}
+									/>
+									<span>Безлимит</span>
+								</label>
+							</div>
 							<input
 								id="lim-steps"
 								type="number"
 								min={1}
+								disabled={settings.limits.maxSteps === null}
 								className="input mono"
-								value={settings.limits.maxSteps}
+								value={settings.limits.maxSteps ?? ""}
+								placeholder={settings.limits.maxSteps === null ? "∞ Без ограничений" : "25"}
 								onChange={(e) => handleLimitChange("maxSteps", e.target.value)}
 							/>
 						</div>
 
-						<div className="field-group">
-							<label className="field-label" htmlFor="lim-gate">
-								Попыток Quality Gate (`maxGateRetries`)
-							</label>
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-tokens">
+									Макс. токенов ответа (`maxOutputTokens`)
+								</label>
+								<label className="unlimited-toggle">
+									<input
+										type="checkbox"
+										checked={settings.limits.maxOutputTokens === null}
+										onChange={(e) => handleToggleNullableLimit("maxOutputTokens", e.target.checked, 16384)}
+									/>
+									<span>Авто / ∞</span>
+								</label>
+							</div>
+							<input
+								id="lim-tokens"
+								type="number"
+								min={256}
+								step={1024}
+								disabled={settings.limits.maxOutputTokens === null}
+								className="input mono"
+								value={settings.limits.maxOutputTokens ?? ""}
+								placeholder={settings.limits.maxOutputTokens === null ? "По умолчанию модели" : "16384"}
+								onChange={(e) => handleLimitChange("maxOutputTokens", e.target.value)}
+							/>
+						</div>
+
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-budget">
+									Бюджет на задачу, $ (`maxBudgetUsd`)
+								</label>
+								<label className="unlimited-toggle">
+									<input
+										type="checkbox"
+										checked={settings.limits.maxBudgetUsd === null}
+										onChange={(e) => handleToggleNullableLimit("maxBudgetUsd", e.target.checked, 5)}
+									/>
+									<span>Безлимит</span>
+								</label>
+							</div>
+							<input
+								id="lim-budget"
+								type="number"
+								min={0.05}
+								step={0.5}
+								disabled={settings.limits.maxBudgetUsd === null}
+								className="input mono"
+								value={settings.limits.maxBudgetUsd ?? ""}
+								placeholder={settings.limits.maxBudgetUsd === null ? "∞ Без ограничений" : "5.00"}
+								onChange={(e) => handleLimitChange("maxBudgetUsd", e.target.value)}
+							/>
+						</div>
+
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-gate">
+									Попыток Quality Gate (`maxGateRetries`)
+								</label>
+							</div>
 							<input
 								id="lim-gate"
 								type="number"
@@ -642,10 +1008,12 @@ export function SettingsPage() {
 							/>
 						</div>
 
-						<div className="field-group">
-							<label className="field-label" htmlFor="lim-review">
-								Кругов ревью (`maxReviewRounds`)
-							</label>
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-review">
+									Кругов ревью (`maxReviewRounds`)
+								</label>
+							</div>
 							<input
 								id="lim-review"
 								type="number"
@@ -656,10 +1024,12 @@ export function SettingsPage() {
 							/>
 						</div>
 
-						<div className="field-group">
-							<label className="field-label" htmlFor="lim-conc">
-								Семафор гейтов (`maxConcurrentGates`)
-							</label>
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-conc">
+									Семафор гейтов (`maxConcurrentGates`)
+								</label>
+							</div>
 							<input
 								id="lim-conc"
 								type="number"
@@ -670,10 +1040,12 @@ export function SettingsPage() {
 							/>
 						</div>
 
-						<div className="field-group">
-							<label className="field-label" htmlFor="lim-ttl">
-								TTL очистки `.runs/` в днях (`traceTtlDays`)
-							</label>
+						<div className="limit-control-card">
+							<div className="limit-control-top">
+								<label className="field-label" htmlFor="lim-ttl">
+									TTL очистки `.runs/` в днях (`traceTtlDays`)
+								</label>
+							</div>
 							<input
 								id="lim-ttl"
 								type="number"
@@ -772,6 +1144,19 @@ export function SettingsPage() {
 					</div>
 				</div>
 			)}
+
+			<DirectoryPickerModal
+				open={showRepoDirBrowser}
+				initialPath={newRepo.path || undefined}
+				onClose={() => setShowRepoDirBrowser(false)}
+				onSelect={(dirPath, dirName) => {
+					setNewRepo((prev) => ({
+						...prev,
+						path: dirPath,
+						name: prev.name.trim() || dirName,
+					}));
+				}}
+			/>
 		</div>
 	);
 }

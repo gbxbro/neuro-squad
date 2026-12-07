@@ -47,15 +47,15 @@ bun run start
 
 ### Переменные окружения (`.env`)
 
-| Переменная | Назначение |
-| --- | --- |
-| `ANTHROPIC_API_KEY` | Ключ Anthropic (Claude) |
-| `OPENAI_API_KEY` | Ключ OpenAI (GPT) |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Ключ Google Gemini |
-| `OPENAI_COMPATIBLE_BASE_URL` | Base URL для Ollama / OpenRouter / LM Studio |
-| `OPENAI_COMPATIBLE_API_KEY` | Ключ для OpenAI-compatible эндпоинта (опционально) |
-| `PORT` | Порт сервера (по умолчанию `3333`) |
-| `ORCHESTRATOR_DB_PATH` | Путь к SQLite-БД (по умолчанию `./.data/orchestrator.db`) |
+| Переменная | Назначение | Где получить API-ключ |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | Anthropic (Claude Haiku/Sonnet/Opus 5.5, Fable 5.2) | https://platform.claude.com/keys/api-keys |
+| `OPENAI_API_KEY` | OpenAI (GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol/Astra) | https://platform.openai.com/api-keys |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Google Gemini (Gemini 3.5/3.8 Flash, Gemini 4; есть Free Tier) | https://aistudio.google.com/api-keys |
+| `OPENAI_COMPATIBLE_BASE_URL` | OpenRouter (`https://openrouter.ai/api/v1`) или локальный Ollama | https://openrouter.ai/settings/keys |
+| `OPENAI_COMPATIBLE_API_KEY` | Ключ для OpenRouter / совместимого API | https://openrouter.ai/settings/keys |
+| `PORT` | Порт сервера (по умолчанию `3333`) | — |
+| `ORCHESTRATOR_DB_PATH` | Путь к SQLite-БД (по умолчанию `./.data/orchestrator.db`) | — |
 
 > **Безопасность:** API-ключи читаются строго из `.env`, никогда не сохраняются в SQLite и не возвращаются на фронтенд (в UI отображается только статус наличия и последние 4 символа).
 
