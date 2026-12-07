@@ -18,6 +18,7 @@
     "@ai-sdk/openai": "latest",
     "ai": "latest",
     "drizzle-orm": "latest",
+    "hono": "^4.13.23",
     "yaml": "latest",
     "zod": "latest"
   },
