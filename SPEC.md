@@ -1,246 +1,217 @@
-# AI SDLC Orchestrator — Спецификация проекта
+# UI Refactoring Spec: Airy Cyber-Atelier Design System
 
-## 1. Видение и цель
-Локальный веб-инструмент (оркестратор мультиагентной разработки) для фронтенд-разработчиков.
-Оркестратор живёт в отдельном репозитории и запускается поверх **любых локальных фронтенд-проектов** (без привязки к GitLab/GitHub API).
+## 1. Цель и контекст
+Провести поэтапный визуальный рефакторинг существующего интерфейса AI-оркестратора с переходом на единую дизайн-систему **Airy Cyber-Atelier** на базе **shadcn/ui** и **Tailwind CSS**.
 
-Ключевые принципы:
-- **Простота запуска для команды:** один репозиторий, один `package.json`, без Docker, Redis, Postgres и тяжёлых AI-фреймворков. Клонировал, прописал API-ключ в `.env`, открыл UI и работаешь.
-- **Прозрачность и модульность:** плоская структура (`core/` и `web/`), никаких enterprise-слоёв, но ключевые зависимости (`RunStore`, `LlmRunner`, `Workspace`, `EventBus`) спрятаны за простыми TS-интерфейсами, чтобы любую часть можно было заменить или покрыть моками в тестах.
-- **Универсальность под любой проект:** поведение агентов и навыки хранятся в Markdown-файлах (`agents/*.md`, `skills/*.md`), а правила целевого проекта (`package.json`, `AGENTS.md`, `docs/`) оркестратор находит и кеширует автоматически.
-- **Детерминизм вместо «чата агентов»:** роли работают в изолированных контекстах, общаются через строгие Zod-артефакты (`plan.json`, `review.json`), а код всегда проверяется реальными командами проекта (`tsc`, `lint`, `test`, `build`) до ревью.
+**Критические ограничения при рефакторинге:**
+- **Не ломать бизнес-логику:** API-запросы, стейт-менеджмент, валидация форм, роутинг и существующие контракты данных должны остаться без регрессий.
+- **Поэтапное выполнение:** выполнять строго по фазам. После завершения каждой фазы запускать проверку типов (`tsc --noEmit`), линтер и сборку, затем фиксировать результат и переходить к следующему этапу.
+- **Никаких «полупереписанных» экранов:** на этапе рефакторинга shared-компонентов сохранять обратную совместимость пропсов (или явно мигрировать все места использования в рамках этапа).
 
 ---
 
-## 2. Технологический стек
-- **Runtime & Package Manager:** Bun (нативный TypeScript, встроенный `bun:sqlite`, встроенное чтение `.env`, `bun test`).
-- **Бэкенд и стрим:** Hono (REST API + 2 канала SSE + раздача собранного `web/dist` в production).
-- **LLM-слой:** Vercel AI SDK (`ai`, `@ai-sdk/anthropic`, `@ai-sdk/openai`, `@ai-sdk/google`, опционально совместимые OpenAI-провайдеры / Ollama) + `zod`.
-- **Хранилище:** гибридное (Hot / Cold):
-  - **Cold (постоянное):** SQLite (`.data/orchestrator.db` в WAL-режиме) через **Drizzle ORM** (`drizzle-orm/bun-sqlite`, миграции через `bunx --bun drizzle-kit push`).
-  - **Hot (временное):** локальные файлы в `.runs/<runId>/` (`trace.jsonl`, `plan.json`, логи сборок, диффы) и изолированные `.workspaces/<project>/<runId>/` (`git worktree`).
-- **Фронтенд (`web/`):** React + Vite + TypeScript + библиотека графиков (Recharts или ECharts). Типы из `core/` импортируются исключительно через `import type`.
+## 2. Визуальное направление (правило 85 / 15)
+- **85% — Spatial Luxury Showroom:** много «воздуха», светлая студийная база (и премиальный матовый графит в тёмной теме), полупрозрачное стекло (`frosted glass`), плавающие bento-карточки, pill-навигация и строгий контраст основных действий.
+- **15% — Нейросетевой пиксель-тех:** тончайшая точечная сетка фона, пиксельная микро-типографика только для служебных индексов, сегментированные пиксельные индикаторы (`PixelMeter`) и минимальные чертёжные акценты (`+`, `1px` выноски). Ориентиры: *Nothing OS (Light/Dark) × Teenage Engineering × Arknights: Endfield*.
+- **Антипаттерны (запрещено):** кислотный неон, тяжёлые `box-shadow` glow, перегруженные 8-битные рамки, агрессивные градиенты.
+- РЕФЕРЕНС ("/assets/ref.jpg") Картинка с сайтом — это только визуальный референс (плотность стекла, количество «воздуха», скругления bento-карточек и pill-табов, чистота типографики).
+Палитру (включая dark mode), пиксельные микро-детали и структуру компонентов бери строго из spec.md.
+Картинку с аниме-персонажем используй как временный ассет для ModelSelect.
 
 ---
 
-## 3. Структура репозитория (плоская, без монорепы)
+## 3. Шрифты и типографика
+Подключить шрифты в корневом layout и привязать к CSS-переменным Tailwind:
 
-```text
-ai-orch/
-├── package.json              # один на весь проект (dev:server, dev:web, build:web, start, db:push, test)
-├── tsconfig.json
-├── vite.config.ts            # root: 'web', proxy /api -> localhost:3333
-├── drizzle.config.ts         # schema: './core/db.ts', dialect: 'sqlite'
-├── .env.example              # ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY
-├── SPEC.md                   # текущая спецификация
-├── README.md                 # запуск, архитектура и шаблон AGENTS.md + docs/ для целевых реп
-│
-├── agents/                   # системные промпты ролей (.md + YAML frontmatter)
-│   ├── scout.md
-│   ├── researcher.md
-│   ├── planner.md
-│   ├── coder.md
-│   └── reviewer.md
-├── skills/                   # библиотека переиспользуемых скиллов (.md + YAML frontmatter)
-│   ├── clean-typescript.md
-│   └── unit-testing.md
-│
-├── .data/                    # (gitignore) orchestrator.db (SQLite)
-├── .runs/                    # (gitignore) горячие артефакты, trace.jsonl, логи
-├── .workspaces/              # (gitignore) изолированные git worktree для пишущих задач
-│
-├── core/                     # ВЕСЬ ОРКЕСТРАТОР (бэкенд + движок)
-│   ├── modes.ts              # декларативный словарь 5 режимов задач
-│   ├── types.ts              # общие Zod-схемы (RepoProfile, Plan, Review, SSE) + 4 интерфейса-контракта
-│   ├── db.ts                 # Drizzle + bun:sqlite (таблицы runs, stage_runs, settings + RunStore)
-│   ├── loader.ts             # парсер agents/*.md, skills/*.md и слияние с локальными скиллами/доками репо
-│   ├── llm.ts                # роутер моделей Vercel AI SDK, приоритеты выбора, подсчёт cost_usd
-│   ├── tools.ts              # listFiles, searchCode (rg/git grep), readFile, writeFile, runCommand, loadSkill
-│   ├── git.ts                # создание/удаление git worktree, ветки ai/<taskKey>, git diff
-│   ├── gate.ts               # детерминированный запуск typecheck/lint/test/build + семафор maxConcurrentGates=1
-│   ├── pipeline.ts           # цикл стадий, ретраи, HITL-паузы, RunManager (параллельные задачи + AbortController)
-│   └── server.ts             # Hono REST API + 2 SSE-канала + TTL-чистка + раздача web/dist
-│
-└── web/                      # ВЕСЬ UI (React + Vite SPA)
-    ├── index.html
-    └── src/
-        ├── api/              # fetch-обёртки и хуки useSummarySSE / useRunStreamSSE
-        ├── components/       # Sidebar, LaunchModal, StageStepper, LiveStream, HitlPanel, ArtifactViewer
-        └── pages/            # WorkspacePage, AnalyticsPage, SettingsPage
+| Переменная | Основной шрифт | Fallback | Применение |
+| :--- | :--- | :--- | :--- |
+| `--font-sans` | `Geist Sans` | `Plus Jakarta Sans`, `Manrope` | Основной UI, заголовки (`tracking-tight`), контролы |
+| `--font-mono` | `Geist Mono` | `JetBrains Mono` | Метрики, цены за токены, latency, контекст (всегда `tabular-nums`) |
+| `--font-pixel` | `Geist Pixel` | `Silkscreen`, `Pixelify Sans` | **Строго микро-элементы:** индексы (`UNIT // 01`), статусы (`READY`, `ONLINE`), бейджи ролей (`10px–12px`, `uppercase`) |
+
+---
+
+## 4. Цветовая палитра (Light & Dark + Dynamic Model Accent)
+
+Динамические переменные `--model-accent*` вынесены отдельно для будущей автосмены палитры под разных аниме-персонажей. Дефолтные значения настроены под текущий плейсхолдер персонажа (ледяной циан + пастельный сакура-розовый).
+
+> Агент должен проверить версию Tailwind в проекте (v3 `tailwind.config.*` или v4 `@theme inline` в `globals.css`) и адаптировать синтаксис подключения переменных под текущую конфигурацию.
+
+```css
+@layer base {
+  :root {
+    /* Showroom Light */
+    --background: 220 20% 94%;        /* #ECEFF4 */
+    --foreground: 220 16% 8%;         /* #111317 */
+    --card: 0 0% 100%;
+    --card-foreground: 220 16% 8%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 16% 8%;
+    --primary: 220 16% 8%;            /* #111317 */
+    --primary-foreground: 0 0% 98%;
+    --secondary: 220 14% 90%;
+    --secondary-foreground: 220 16% 14%;
+    --muted: 220 14% 91%;
+    --muted-foreground: 218 10% 48%;  /* #6E7685 */
+    --accent: 220 16% 93%;
+    --accent-foreground: 220 16% 8%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 220 14% 84%;
+    --input: 220 14% 84%;
+    --ring: 187 86% 43%;
+    --radius: 1.25rem;                /* 20px bento-радиус */
+
+    /* Dynamic Model Accent (default placeholder character) */
+    --model-accent: #06B6D4;
+    --model-accent-glow: #5CE6F5;
+    --model-accent-soft: #F4A6B8;
+
+    /* Glass & Matrix Tokens */
+    --dot-grid-color: rgba(17, 19, 23, 0.08);
+    --glass-bg: rgba(255, 255, 255, 0.74);
+    --glass-border: rgba(17, 19, 23, 0.08);
+    --glass-highlight: rgba(255, 255, 255, 0.9);
+  }
+
+  .dark {
+    /* Obsidian Cyber-Atelier */
+    --background: 225 18% 6%;         /* #0C0E12 */
+    --foreground: 210 20% 96%;        /* #F2F5F8 */
+    --card: 224 16% 11%;              /* #171A21 */
+    --card-foreground: 210 20% 96%;
+    --popover: 224 18% 10%;           /* #14171D */
+    --popover-foreground: 210 20% 96%;
+    --primary: 210 20% 96%;
+    --primary-foreground: 225 18% 6%;
+    --secondary: 224 14% 16%;
+    --secondary-foreground: 210 20% 92%;
+    --muted: 224 14% 15%;
+    --muted-foreground: 218 11% 58%;  /* #8891A0 */
+    --accent: 224 14% 18%;
+    --accent-foreground: 210 20% 98%;
+    --destructive: 0 68% 58%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 220 14% 20%;
+    --input: 220 14% 20%;
+    --ring: 186 89% 66%;
+
+    /* Dynamic Model Accent (Dark) */
+    --model-accent: #5CE6F5;
+    --model-accent-glow: #5CE6F5;
+    --model-accent-soft: #F4A6B8;
+
+    /* Glass & Matrix Tokens */
+    --dot-grid-color: rgba(255, 255, 255, 0.06);
+    --glass-bg: rgba(20, 23, 29, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.09);
+    --glass-highlight: rgba(255, 255, 255, 0.14);
+  }
+}
 ```
 
-### 4 базовых интерфейса-контракта (`core/types.ts`)
-`pipeline.ts` не должен напрямую зависеть от Drizzle, Hono, `child_process` или SDK провайдеров. Он принимает 4 абстракции:
-1. `RunStore` — CRUD прогонов, стадий, настроек и SQL-аналитика (реализация: `core/db.ts`).
-2. `LlmRunner` — запуск агента с инструментами, стримингом событий и строгим Zod-выходом (реализация: `core/llm.ts`).
-3. `Workspace` — подготовка/удаление `git worktree`, `git diff`, прогон Quality Gate (реализация: `core/git.ts` + `core/gate.ts`).
-4. `EventBus` — публикация событий стадий/токенов/тулз одновременно в SSE и `trace.jsonl`.
+**Обязательные утилиты:**
+- `.bg-dot-matrix`: `background-image: radial-gradient(var(--dot-grid-color) 1px, transparent 1px); background-size: 24px 24px;`
+- `.surface-glass`: `background: var(--glass-bg); backdrop-filter: blur(18px); border: 1px solid var(--glass-border); box-shadow: inset 0 1px 0 0 var(--glass-highlight);`
+- `.bg-dither-subtle`: лёгкий 2×2 пиксельный паттерн (`opacity: 0.04–0.06`) для hover-состояний и фонов превью.
 
 ---
 
-## 4. Режимы задач (`core/modes.ts`)
-Режимы задаются декларативно. Этот же конфиг отдаётся в UI (`GET /api/modes`) для селекта с понятными описаниями и бейджами безопасности:
+## 5. Спецификация ключевых кастомных компонентов
 
-| ID | Название | Бейдж | `worktree` | Цепочка стадий | Выход | Эстафета (`nextMode`) |
-|---|---|---|---|---|---|---|
-| `research` | Исследование | `read-only` | Нет | `scout -> researcher` | `research.md` | `design` («Спроектировать решение») |
-| `design` | Проектирование | `read-only` | Нет | `scout -> planner` | `plan.json` + `design.md` | `feature` («В разработку» с шага `coder`) |
-| `quick-fix` | Быстрый фикс | `writes-code` | Да | `coder -> gate` | Ветка + `summary.md` | — |
-| `feature` | Полная разработка | `writes-code` | Да | `scout -> planner -> HITL -> coder -> gate -> reviewer` | Ветка + `review.json` + `summary.md` | — |
-| `audit` | Аудит / Ревью | `read-only` | Нет | `scout -> reviewer` | `audit.md` | `quick-fix` («Пофиксить найденное») |
+### 5.1. `ModelSelect` (`shared/ui/model-select.tsx`)
+Игровой селектор выбора модели с превью персонажа справа при наведении/фокусе.
 
----
+- **База:** собрать на `Popover` + `Command` (или кастомный listbox с полной клавиатурной доступностью) из `shadcn/ui`, чтобы не было конфликтов со скроллом и позиционированием портала.
+- **Контракт данных (`ModelOption`):**
+  ```ts
+  export interface ModelOption {
+    id: string;
+    name: string;
+    code: string;           // напр. "UNIT // 01"
+    role: string;           // напр. "Orchestrator Core"
+    provider: string;
+    pricing?: string;
+    characterImage: string; // дефолт: "/assets/characters/character-placeholder.jpg"
+    accentColor?: string;
+    stats?: {
+      reasoning: number;    // 1..10
+      speed: number;        // 1..10
+      context: string;      // напр. "200K"
+    };
+  }
+  ```
+- **Поведение:**
+  - Слева — список моделей (`w-[300px]`–`340px`, `.surface-glass`, `rounded-[20px]`).
+  - Справа от списка (`gap-3`, выравнивание по верху, проп `previewSide?: "right" | "left"` по умолчанию `"right"`) — плавающая панель персонажа (`w-[260px] h-[360px]`, `pointer-events-none`).
+  - Стейт `hoveredModel`: обновляется по `onMouseEnter` и `onFocus` / навигации стрелками с клавиатуры. Если ничего не выделено — показывает текущую выбранную модель.
+  - Внутри панели превью: `.surface-glass` + `.bg-dot-matrix` + мягкое радиальное свечение снизу (`--model-accent-soft`), изображение персонажа (`object-contain object-bottom`), верхний пиксельный бейдж (`code` + статус-точка `--model-accent-glow`) и нижний компактный HUD с названием, ролью и двумя `PixelMeter` (`LOGIC`, `SPEED`).
+  - Плавная анимация смены персонажа (`animate-in fade-in-0 slide-in-from-left-3 duration-200`, сброс через `key={activeModel.id}`).
+  - На `< md` боковая панель скрывается (`hidden md:flex`), в строках списка остаётся мини-аватар персонажа.
+- **Ассет:** использовать файл `public/assets/characters/character-placeholder.jpg` как временный `characterImage` для всех моделей проекта (через единый маппер/константу, чтобы потом легко подставить уникальных персонажей по `model.id`).
 
-## 5. Логика агентов, скиллов и стадий
+### 5.2. `LogoPlaceholder` (`shared/ui/logo-placeholder.tsx`)
+- Модульный слот для логотипа в хедере, готовый к замене на финальный SVG.
+- Состоит из квадратного слота `32×32px` (`rounded-lg`, `1px` техническая рамка с микро-крестиком/пиксельным глифом и точкой `--model-accent`) + текстовой пары справа: `brandName` (по умолчанию `"ORCHESTRATOR"`) и подпись в `--font-pixel` (`"AI CORE // v0.1"`).
 
-### Формат `agents/*.md` и `skills/*.md`
-YAML frontmatter + тело системного промпта:
-- **`agents/<role>.md`**: `id`, `defaultModel`, `access` (`read-only` | `full`), `maxSteps`, `pinnedSkills: string[]`.
-- **`skills/<name>.md`**: `id`, `description` (1 строка для каталога), тело с правилами и примерами.
-
-### Двухконтурная загрузка скиллов
-1. **Pinned skills** (из frontmatter агента или отмеченные в UI) подмешиваются в системный промпт сразу.
-2. **On-demand skills** передаются агенту компактным списком `(id: description)` и подгружаются только при необходимости вызовом инструмента `loadSkill(id)`.
-3. Если в целевом проекте есть своя папка скиллов (например, `.agents/skills/`), она мёрджится поверх базовых скиллов оркестратора (локальные имеют приоритет).
-
-### Универсальная разведка проекта (`Scout`)
-1. Детерминированно парсит `package.json` (пакетный менеджер, стек, точные скрипты `typecheck`, `lint`, `test`, `build`), ищет `AGENTS.md` / `CLAUDE.md` / `.cursorrules` / `README.md` и собирает список `.md` в `docs/`.
-2. Строит компактный `repo-profile.json` с командами гейта и оглавлением `docs/` (какой файл за какую тему отвечает).
-3. Результат кешируется по хешу `package.json` + `AGENTS.md` + файлов в `docs/`. В контекст агентов всегда идёт только `AGENTS.md` и оглавление `docs/`; нужные доки агенты дочитывают через `readFile`.
-
-### Контракты, роли и предохранители
-- **Planner:** работает в `read-only`. Возвращает строго валидируемый Zod-объект `plan.json`: либо `status: "ready"` (шаги, файлы, какие `docs/` прочитать, тест-кейсы), либо `status: "needs_clarification"` со списком вопросов человеку. В режиме `feature` пайплайн встаёт на паузу HITL после `Planner`.
-- **Coder:** работает только внутри выделенного `git worktree` (ветка `ai/<taskKey>`). Имеет `listFiles`, `searchCode`, `readFile`, `writeFile`, `runCommand`, `loadSkill`. Защита от выхода за пределы корня (`resolveSafePath`), обрезка длинного вывода (`truncate`), ошибки внутри `execute` возвращаются как `{ ok: false, error }` без падения процесса.
-- **Quality Gate (без LLM):** запускает команды из `repo-profile.json` в `worktree`. Защищён семафором `maxConcurrentGates = 1`, чтобы параллельные задачи не вешали CPU. При падении возвращает обрезанный `stderr` Кодеру. Максимум **3 попытки** исправления, далее эскалация на человека.
-- **Reviewer:** всегда запускается в **чистом контексте** (без истории переписки Кодера), получает исходную задачу, `plan.json`, `AGENTS.md` и `git diff`. Возвращает `review.json` (`approved: boolean`, список замечаний с приоритетами). При блокерах — возврат Кодеру (максимум **2 круга**).
-
-### Приоритет выбора модели
-1. `agents/*.md` (`defaultModel`) — базовый фолбэк в Git.
-2. Настройки пользователя из таблицы `settings` в SQLite (матрица по ролям и пресеты `Эконом` / `Баланс` / `Максимум`).
-3. Переопределение в модалке запуска (`+`) — действует только на один прогон.
-
----
-
-## 6. Хранилище, параллельность и очистка
-
-### Схема SQLite (`core/db.ts`, WAL-режим + `busy_timeout = 5000` + `foreign_keys = ON`)
-- **`runs`**: `id`, `taskKey`, `mode`, `prompt`, `repoPath`, `branchName`, `worktreePath`, `status` (`running | waiting_hitl | ready | done | failed | stopped`), `currentStage`, `outcomeRating` (`accepted_as_is | edited | rejected`), `totalMs`, `totalCostUsd`, `startedAt`, `finishedAt`, `cleanedAt`.
-- **`stage_runs`**: `id`, `runId` (FK cascade), `stage`, `attempt`, `modelId`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `passed`, `startedAt`.
-- **`settings`**: `key` (PK: `model_catalog`, `model_presets`, `role_defaults`, `repos`, `limits`), `valueJson`, `updatedAt`.
-
-### Параллельность и кнопка «Готово»
-- `RunManager` держит `Map<runId, { abortController, ... }>` в памяти, позволяя запускать 2+ задачи одновременно, переключаться между ними в UI и останавливать любую кнопкой «Стоп».
-- При нажатии **«Готово»** (`POST /api/runs/:id/complete` с опциональной оценкой `outcomeRating`):
-  1. В SQLite фиксируются `status = 'done'`, `outcomeRating`, `cleanedAt`, `worktreePath = null`.
-  2. Удаляется папка `git worktree` (`git worktree remove --force`) и временная папка `.runs/<runId>/` (`trace.jsonl`, сырые логи).
-  3. Строки в `runs` и `stage_runs` остаются в SQLite навсегда для графиков аналитики.
-- При старте сервера запускается фоновая чистка незакрытых старых `trace.jsonl` старше TTL (по умолчанию 14 дней).
+### 5.3. `PixelMeter` (`shared/ui/pixel-meter.tsx`)
+- Сегментированный индикатор (`10` блоков `w-1.5 h-1.5 rounded-[1px]`) вместо стандартных гладких прогресс-баров. Заполненные сегменты — `var(--model-accent)`, пустые — `bg-muted`.
 
 ---
 
-## 7. Требования к Web UI (`web/`)
+## 6. Поэтапный план рефакторинга
 
-### Двухуровневый SSE-стриминг
-1. **Общий лёгкий поток (`GET /api/events/summary`):** шлёт `{ runId, status, currentStage, activeTool, elapsedMs }` по всем активным задачам для пульсирующих бейджей в сайдбаре.
-2. **Детальный поток (`GET /api/runs/:id/stream`):** подключается только к открытой вкладке задачи; сначала отдаёт историю из `trace.jsonl`, затем в реальном времени стримит рассуждения, вызовы тулз и вывод гейта.
+### Этап 0: Аудит проекта (без изменения кода)
+- [ ] Изучить структуру репозитория: определить текущий путь shared-слоя (`src/shared/ui`, `shared/ui` или `components/ui`), версию Tailwind CSS, наличие `components.json` (shadcn/ui) и провайдера тем (`next-themes` или кастомный).
+- [ ] Найти все существующие компоненты выбора моделей (select/dropdown), логотип/хедер и глобальные стили.
+- [ ] Составить краткий список затрагиваемых файлов и план миграции без поломки импортов.
 
-### 4 зоны интерфейса
-1. **Левый сайдбар:** кнопка `+ Новая задача`, навигация (`Задачи` / `Аналитика` / `Настройки`), список активных и недавних задач с пульсирующим статусом текущего этапа (`Разведка`, `Планирование`, `Разработка`, `Тестирование`, `Ревью`, `Ждёт апрува`, `Готово`). Переключение вкладки не прерывает работу задач в фоне.
-2. **Рабочая область задачи (`WorkspacePage`):**
-   - Пульсирующий горизонтальный степпер этапов режима, живой таймер, бейдж попытки (`2/3`), расход токенов/$, кнопки «Стоп» и «Готово» (с быстрой оценкой результата).
-   - Лента живого стрима: сворачиваемые карточки вызовов тулз (`readFile`, `searchCode`, `writeFile`), стрим текста и лог `Quality Gate`.
-   - Панель артефакта и HITL: просмотр `research.md` / `git diff`, редактируемый `plan.json` (или форма ответов на вопросы планировщика) с кнопками «Утвердить» / «Переделать с комментарием», кнопка эстафеты на следующий режим.
-3. **Модалка запуска (`+ LaunchModal`):**
-   - Выбор сохранённого локального репо, номер задачи (например, `FRONT-412`), селект режима с описанием и бейджем `Read-Only` / `Writes Code`, текстовый промпт.
-   - Быстрые пресеты моделей (`Эконом` / `Баланс` / `Максимум`), свёрнутый аккордеон селектов моделей по каждой роли, чекбоксы скиллов.
-4. **Аналитика (`AnalyticsPage`) и Настройки (`SettingsPage`):**
-   - **Аналитика:** фильтры по режиму и проекту; графики из SQLite — First-Pass Rate моделей (прохождение гейта/ревью с 1-й попытки), среднее время по этапам, цена vs доля `accepted_as_is`, динамика закрытых задач.
-   - **Настройки:** статус провайдеров из `.env` (ключи только в `.env`, в UI — маскированный статус + кнопка «Проверить»), каталог моделей с ценами за 1M input/output токенов, матрица дефолтных моделей и пресеты, список локальных репо, лимиты (`maxSteps`, ретраи, `maxConcurrentGates`, TTL), встроенный редактор `agents/*.md` и `skills/*.md`.
-  
-### 7.1. Стек UI и визуальный контракт (`shadcn/ui`)
-- **UI-стек:** React + Vite + Tailwind CSS + **shadcn/ui** (`New York` style, `Zinc` base) + `lucide-react` + `shadcn/ui Chart` (Recharts).
-- **Инициализация на старте Этапа 4:** настроить shadcn в `web/` (алиас `@/` -> `web/src/`) и сразу установить базовый набор:
-  `bunx shadcn@latest add button badge card dialog select tabs accordion collapsible resizable scroll-area input textarea switch separator tooltip chart sonner`
-- **Эстетика и плотность:** Dark-first интерфейс в духе **Linear / Vercel Dashboard / Zed**. Компактные отступы (`text-sm` базовый, `text-xs` для метаданных), тонкие бордеры (`border-border`), никаких тяжёлых теней и декоративных градиентов.
-- **Типографика:** системный sans для интерфейса и моноширинный шрифт (`font-mono`) для номеров задач (`FRONT-412`), путей файлов, вызовов тулз, логов `Quality Gate`, токенов и цен (`$0.042`).
-- **Единая цветовая семантика статусов (и в сайдбаре, и в степпере):**
-  - `running` — синий/фиолетовый + пульсирующая точка (`animate-ping` поверх статичной точки).
-  - `waiting_hitl` — янтарный (`amber`) + пульсация, чтобы мгновенно привлекать внимание к паузе.
-  - `ready` / `done` — изумрудный (`emerald`).
-  - `failed` — красный (`rose`).
-  - `stopped` — приглушённый серый (`muted`).
+### Этап 1: База дизайн-системы, шрифты и тёмная тема
+- [ ] Убедиться, что плейсхолдер персонажа размещён по пути `public/assets/characters/character-placeholder.jpg` (если файл лежит в другом месте — переместить или сослаться корректно и зафиксировать путь в константе).
+- [ ] Подключить шрифты (`Geist Sans`, `Geist Mono`, `Geist Pixel` / fallback) и пробросить их в Tailwind (`font-sans`, `font-mono`, `font-pixel`).
+- [ ] Обновить `globals.css`: внедрить токены Light / Dark темы, динамические `--model-accent*` и утилиты `.bg-dot-matrix`, `.surface-glass`, `.bg-dither-subtle`.
+- [ ] Настроить переключение тем (`ThemeProvider` с поддержкой `class="dark"`, `system`, сохранением выбора) и не допустить FOUC (мигания темы при загрузке).
+- [ ] **Проверка этапа:** проект собирается, переключение класса `.dark` корректно меняет фон и токены без поломки существующих страниц.
 
-### 7.2. Раскладка главного экрана (`WorkspacePage`)
-```text
-+--------------------+--------------------------------------------------------------+
-|  AI ORCH    [ + ]  |  FRONT-412 · feature · ai/FRONT-412        $0.08  [Стоп] [Готово] |
-|  ----------------  |  (✓) Scout -> (✓) Planner -> (*) Coder 2/3 -> ( ) Gate -> ( ) Review |
-|  [Задачи]          +-------------------------------+------------------------------+
-|  [Аналитика]       |  LIVE STREAM (Resizable 55%)  |  АРТЕФАКТ / HITL (45%)       |
-|  [Настройки]       |                               |  Tabs: [План] [Diff] [Отчёт] |
-|  ----------------  |  > [tool] searchCode("auth")  |                              |
-|  АКТИВНЫЕ (2)      |  v [tool] writeFile(...)      |  (На паузе HITL: редактор    |
-|  ● FRONT-412       |    + 24 lines in filter.ts    |   plan.json или форма        |
-|    Разработка 1:42 |  > [gate] tsc --noEmit (OK)   |   вопросов с кнопками        |
-|  ● FRONT-415       |  ...стрим рассуждений LLM...  |   [Утвердить] [Переделать])  |
-|    Ждёт апрува     |                               |                              |
-|  ----------------  |                               |  (В финале: кнопка эстафеты  |
-|  НЕДАВНИЕ          |                               |   -> «В разработку»)         |
-|  ✓ FRONT-409       |                               |                              |
-+--------------------+-------------------------------+------------------------------+
-```
+### Этап 2: Создание и рефакторинг Shared UI-кита (`shared/ui`)
+- [ ] Инициализировать/актуализировать `shadcn/ui` в `shared/ui` (или целевой shared-директории проекта) с утилитой `cn`.
+- [ ] Стилизовать базовые компоненты под Airy Cyber-Atelier:
+  - `button.tsx` (варианты `default`, `glass`, `pill`, `ghost`, `outline`, `destructive`).
+  - `card.tsx` (`Card` / `BentoCard` со стеклом `.surface-glass`, опциональными пропами `techCode` и `crosshairs`).
+  - `badge.tsx` (добавить варианты `glass`, `pixel`, `status`).
+  - `tabs.tsx` (раздельные pill-табы).
+  - `input.tsx` и `textarea.tsx` (стеклянные инпуты, фокус-кольцо `--model-accent`).
+  - `select.tsx`, `popover.tsx`, `command.tsx` (базовые Radix-примитивы со стеклянными поверхностями).
+- [ ] Создать кастомные shared-компоненты:
+  - `pixel-meter.tsx`
+  - `theme-toggle.tsx`
+  - `logo-placeholder.tsx`
+- [ ] Экспортировать всё через публичный API (`shared/ui/index.ts`, если принято в проекте).
+- [ ] **Проверка этапа:** `tsc --noEmit` и линтер проходят без ошибок.
 
-### 7.3. Маппинг зон UI на компоненты `shadcn/ui`
-- **Sidebar (`w-64`, фиксированный):** `Button` (`+ Новая задача`), `ScrollArea` со списком задач, `Badge` с пульсирующим статусом, `Separator`.
-- **Шапка и степпер (`StageStepper`):** кастомная горизонтальная цепочка на `Badge` + `Tooltip` (детали модели и времени при наведении) + `Button` («Стоп», «Готово» -> открывает короткий `Dialog` с оценкой `Принял как есть / Допиливал / Отклонил`).
-- **Рабочая область (`WorkspacePage`):** `ResizablePanelGroup` (горизонтальный сплит). Слева — `ScrollArea` с лентой `Collapsible`-карточек вызовов тулз и логов гейта. Справа — `Tabs` (`План` / `Diff` / `Артефакт`) и блок HITL-кнопок.
-- **Модалка запуска (`LaunchModal`):** `Dialog`, `Select` для репозитория и 5 режимов (с 2-строчным описанием и `Badge` `Read-Only` / `Writes Code`), `Textarea` промпта, 3 кнопки пресетов моделей (`Эконом / Баланс / Максимум`), `Accordion` («Переопределить модели по ролям» с `Select`), список чекбоксов/`Switch` для скиллов.
-- **Аналитика (`AnalyticsPage`):** `Select`-фильтры по режиму и репо, верхний ряд из 4 KPI `Card`, сетка 2x2 с `shadcn/ui Chart` (`BarChart` First-Pass Rate, `BarChart` среднее время по этапам, `Scatter/Bar` цена vs оценка, `AreaChart` динамика задач).
-- **Настройки (`SettingsPage`):** `Tabs` (`Провайдеры и модели` / `Репозитории и лимиты` / `Агенты и скиллы .md`), `Card` со статусом ключей `.env`, `Switch` активных моделей, `Input` тарифов, сплит-редактор `.md` файлов с кнопкой сохранения и `Sonner` toast.
+### Этап 3: Реализация `ModelSelect` с превью персонажа
+- [ ] Создать `shared/ui/model-select.tsx` строго по спецификации из раздела 5.1.
+- [ ] Создать адаптер/маппер существующих моделей оркестратора в формат `ModelOption` (с подстановкой `character-placeholder.jpg`, пиксельных кодов `UNIT // 01..N` и статов по умолчанию, если их пока нет в API).
+- [ ] Проверить hover-взаимодействие, клавиатурную навигацию (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`), поведение при открытии рядом с правым краем (`previewSide`) и адаптив `< md`.
+- [ ] **Проверка этапа:** изолированный тест (или временная dev-страница `/ui-kit`) подтверждает плавное появление персонажа справа в Light и Dark темах.
+
+### Этап 4: Миграция существующих экранов и layout
+- [ ] Обновить основной layout приложения: фон `.bg-dot-matrix`, плавающий хедер с `LogoPlaceholder`, pill-навигацией и `ThemeToggle`.
+- [ ] Заменить все текущие селекты выбора моделей на `ModelSelect`, сохранив прежние `value` / `onChange` колбэки и бизнес-логику.
+- [ ] Перевести существующие панели, карточки и формы на новые `BentoCard`, `Button`, `Badge`, `Input`, `Tabs` из `shared/ui`.
+- [ ] Заменить устаревшие/дублирующие стили, хардкодные цвета (`bg-white`, `bg-gray-*`, `text-black`) на семантические токены, чтобы тёмная тема работала на 100% экранов.
+- [ ] **Проверка этапа:** все пользовательские сценарии оркестратора работают идентично дорефакторинговой версии.
+
+### Этап 5: Полировка, очистка и финальная приёмка
+- [ ] Проверить контрастность текста, границ стекла и иконок в обеих темах (Light и Dark).
+- [ ] Удалить неиспользуемые legacy-компоненты, мёртвые CSS-классы и временные файлы (если `/ui-kit` не нужен в проде — вынести под dev-флаг или удалить).
+- [ ] Прогнать финальные проверки: `typecheck`, `lint`, `build`, существующие unit/e2e-тесты.
 
 ---
 
-## 8. План поэтапной разработки (строить строго по порядку)
-
-### Этап 1. Каркас проекта, контракты, SQLite, загрузчик `.md` и роутер моделей
-- Инициализировать Bun-проект (`package.json`, `tsconfig.json`, `drizzle.config.ts`, `.env.example`, `.gitignore`).
-- Реализовать `core/modes.ts`, `core/types.ts`, `core/db.ts` и накатить схему `bunx --bun drizzle-kit push`.
-- Создать стартовые файлы `agents/*.md` (`scout`, `researcher`, `planner`, `coder`, `reviewer`) и `skills/*.md` (`clean-typescript`, `unit-testing`).
-- Реализовать `core/loader.ts` (парсинг frontmatter + мёрдж скиллов) и `core/llm.ts` (поддержка провайдеров, цепочка приоритетов модели, подсчёт `cost_usd`).
-- **Проверка этапа:** юнит-тест через `bun test` проверяет загрузку `.md`, резолв модели по 3 уровням приоритета и запись/чтение прогона в SQLite.
-
-### Этап 2. Автономное ядро (Тулзы, Git, Gate и Pipeline без UI)
-- Реализовать `core/tools.ts` (`listFiles`, `searchCode`, `readFile`, `writeFile`, `runCommand`, `loadSkill` с `resolveSafePath` и `truncate`).
-- Реализовать `core/git.ts` (ветки, `git worktree`, `git diff`, удаление worktree) и `core/gate.ts` (автозапуск команд из `repo-profile.json` + семафор `maxConcurrentGates = 1`).
-- Реализовать `core/pipeline.ts`: `Scout` с кешированием, выполнение 5 режимов, строгие Zod-контракты, циклы ретраев (Gate до 3, Reviewer до 2), запись `trace.jsonl`.
-- **Проверка этапа:** тесты `pipeline.ts` на моках `LlmRunner` + реальный CLI-прогон режимов `research` и `quick-fix` на тестовом локальном проекте.
-
-### Этап 3. Hono-сервер, `RunManager`, HITL и двухуровневый SSE
-- Добавить в `core/pipeline.ts` (или рядом) `RunManager`: `Map` активных задач, `AbortController`, остановка на паузе HITL и возобновление с правками плана/ответами.
-- Реализовать `core/server.ts` на Hono:
-  - `GET /api/modes`, `GET /api/runs`, `POST /api/runs`, `POST /api/runs/:id/stop`, `POST /api/runs/:id/approve`, `POST /api/runs/:id/handoff`, `POST /api/runs/:id/complete`.
-  - `GET /api/events/summary` и `GET /api/runs/:id/stream` (SSE).
-  - `GET /api/analytics`, `GET/PUT /api/settings`, `GET /api/providers/status`, `GET/PUT /api/instructions/:type/:id` (чтение/правка `.md`).
-  - Фоновая TTL-чистка старых `.runs/` при старте сервера и раздача `web/dist`.
-- **Проверка этапа:** параллельный запуск 2 задач через HTTP/curl, проверка обоих SSE-каналов, апрув HITL и очистка по `/complete`.
-
-### Этап 4. Базовый React + Vite UI (ежедневный рабочий цикл)
-- Настроить `vite.config.ts` и поднять чистый современный интерфейс в `web/`.
-- Собрать `Sidebar` (кнопка `+`, пульсирующие бейджи статусов из общего SSE, переключение вкладок).
-- Собрать `LaunchModal` (репо, номер задачи, 5 режимов с описаниями и бейджами, промпт, пресеты, переопределение моделей, скиллы).
-- Собрать `WorkspacePage` (пульсирующий степпер с таймером и попытками, лента живого стрима тулз и гейта, HITL-панель плана/вопросов, просмотр `research.md`/`git diff`, кнопка эстафеты, кнопка «Готово» с оценкой).
-- **Проверка этапа:** полный цикл `feature` и параллельный `research` управляются из браузера без терминала.
-
-### Этап 5. Аналитика, Настройки и документация команды
-- Собрать `AnalyticsPage` с графиками сравнения моделей (First-Pass Rate, время по этапам, стоимость vs оценка, закрытые задачи).
-- Собрать `SettingsPage` (статус `.env`, каталог моделей с тарифами, матрица дефолтов и пресеты, список репо, лимиты/TTL, редактор `agents/*.md` и `skills/*.md`).
-- Написать подробный `README.md`: быстрый старт, схема архитектуры `core/` + `web/`, инструкция по добавлению новых режимов/скиллов и готовый шаблон `AGENTS.md` + `docs/` для целевых фронтенд-проектов.
-
----
-
-## 9. Правила работы для coding-агента (Zed Agent)
-1. **Иди строго по этапам (Этап 1 -> 2 -> 3 -> 4 -> 5).** Не забегай вперёд и не генерируй UI до завершения и проверки серверного ядра.
-2. **Соблюдай границы модулей:** `core/pipeline.ts` общается с БД, LLM и Git через интерфейсы из `core/types.ts`; в `web/` импортируются только типы (`import type`), никакого Node/Bun кода.
-3. **Не усложняй стек:** никаких монореп, DI-контейнеров, Docker, Redis, LangChain или Mastra. Используй встроенные возможности Bun и чистый TypeScript.
-4. **Безопасность:** API-ключи никогда не сохраняются в SQLite и не возвращаются на фронт (только статус наличия и последние 4 символа). Тулзы кодера строго ограничены корнем целевого `repoPath`/`worktreePath`.
-5. **После каждого этапа** запускай проверку (`bun test`, `tsc --noEmit` и ручной smoke-check), кратко отчитывайся, какие файлы созданы и что проверено, и жди подтверждения перед переходом к следующему этапу.
+## 7. Критерии приёмки (Definition of Done)
+- [ ] Единый стиль Airy Cyber-Atelier применён ко всем экранам и shared-компонентам без визуального мусора.
+- [ ] Полная поддержка Light и Dark тем без хардкодных цветов и нечитаемого текста.
+- [ ] `ModelSelect` корректно открывает панель персонажа справа при наведении и с клавиатуры, используя `character-placeholder.jpg`.
+- [ ] В хедере установлен аккуратный `LogoPlaceholder`, готовый к замене на финальный логотип.
+- [ ] Все существующие фичи оркестратора работают без регрессий; сборка, типы и линтер чистые.

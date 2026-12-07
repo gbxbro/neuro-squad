@@ -1,6 +1,6 @@
 # Архитектура AI SDLC Orchestrator
 
-Проект разделён на две полностью независимые части — **`backend/`** (сервер на Bun + Hono + SQLite) и **`frontend/`** (React 19 + Vite SPA) — со строгим однонаправленным графом зависимостей, **0 циклических импортов** и **100% `kebab-case`** именованием файлов.
+Проект разделён на две полностью независимые части — **`backend/`** (сервер на Bun + Hono + SQLite) и **`frontend/`** (React 19 + Vite + Tailwind CSS v4 SPA) — со строгим однонаправленным графом зависимостей, **0 циклических импортов** и **100% `kebab-case`** именованием файлов.
 
 > **Интерактивные анимированные схемы** также доступны прямо в веб-интерфейсе на вкладке **«Архитектура»** (`frontend/src/pages/architecture/architecture-page.tsx`).
 
@@ -10,7 +10,7 @@
 
 | Часть | Точка входа | Архитектурный стиль | Назначение |
 | --- | --- | --- | --- |
-| **Frontend** | `frontend/src/main.tsx` (+ `frontend/index.html`) | Частичный **FSD** (Feature-Sliced Design) | UI, разделение хуков/состояния и JSX, SSE-клиенты, интерактивные схемы |
+| **Frontend** | `frontend/src/main.tsx` (+ `frontend/index.html`) | Частичный **FSD** (Feature-Sliced Design) | Airy Cyber-Atelier UI (Light/Dark), разделение хуков/состояния и JSX, SSE-клиенты, интерактивные схемы |
 | **Backend** | `backend/src/index.ts` | **Layered Modular Monolith** | HTTP/SSE API, оркестрация SDLC-пайплайна, LLM/OAuth адаптеры, SQLite, Git worktree |
 | **Контрактная граница** | `frontend/src/shared/api/contracts.ts` | Type-only bridge | Единственный файл фронтенда, импортирующий типы из `backend/src/` (строго `import type`) |
 
@@ -45,40 +45,45 @@ ai-orchestrator/
 │               └── filesystem-routes.ts  # Выбор папки (Finder / web browser) и @mention-поиск файлов
 │
 ├── frontend/
-│   ├── index.html                        # HTML-оболочка Vite
+│   ├── index.html                        # HTML-оболочка Vite + anti-FOUC скрипт темы
 │   └── src/
-│       ├── main.tsx                      # Каноническая точка входа React
+│       ├── main.tsx                      # Каноническая точка входа React (@fontsource + ThemeProvider)
 │       ├── app/
-│       │   ├── app.tsx                   # Корневой layout (Sidebar + активная страница + LaunchTaskModal)
+│       │   ├── app.tsx                   # Корневой layout (floating header + Sidebar + страницы + lazy dev /ui-kit)
 │       │   ├── hooks/
 │       │   │   └── use-orchestrator-app.ts
 │       │   └── styles/
-│       │       └── global.css
+│       │       └── global.css            # Tailwind CSS v4, Light/Dark токены, bg-dot-matrix, surface-glass
 │       ├── pages/                        # Страницы: логика в use-*.ts, рендер в *-page.tsx
 │       │   ├── workspace/                # use-workspace-run.ts + workspace-page.tsx
-│       │   ├── analytics/                # use-analytics.ts + analytics-page.tsx
+│       │   ├── analytics/                # use-analytics.ts + analytics-page.tsx (адаптивные Recharts)
 │       │   ├── architecture/             # architecture-page.tsx (интерактивные схемы)
-│       │   └── settings/                 # use-settings-state.ts + settings-page.tsx
+│       │   ├── settings/                 # use-settings-state.ts + settings-page.tsx
+│       │   └── ui-kit/                   # ui-kit-page.tsx (dev-only витрина компонентов, не попадает в prod)
 │       ├── widgets/                      # Крупные самодостаточные UI-блоки
-│       │   ├── sidebar/
-│       │   ├── stage-stepper/
+│       │   ├── sidebar/                  # Плавающая glass-панель очереди запусков
+│       │   ├── stage-stepper/            # Шаги пайплайна, оценка «Готово», смена модели через ModelSelect
 │       │   ├── live-stream/              # stream-grouper.ts + live-stream.tsx
-│       │   ├── artifact-viewer/
-│       │   ├── launch-task/              # use-launch-task-form.ts + launch-task-modal.tsx
-│       │   └── architecture-diagram/     # architecture-data.ts + architecture-diagram.tsx
+│       │   ├── artifact-viewer/          # Просмотр артефактов, diff и review-замечаний
+│       │   ├── launch-task/              # use-launch-task-form.ts + launch-task-modal.tsx (ModelSelect по ролям)
+│       │   └── architecture-diagram/     # architecture-data.ts + architecture-diagram.tsx (Light/Dark SVG)
 │       ├── features/                     # Переиспользуемые пользовательские сценарии
 │       │   ├── directory-picker/         # use-directory-browser.ts + directory-picker-modal.tsx
 │       │   └── hitl-approval/            # hitl-approval-panel.tsx
-│       └── shared/                       # Инфраструктура без привязки к фичам
+│       └── shared/                       # Инфраструктура и дизайн-система без привязки к фичам
 │           ├── api/                      # contracts.ts (type-only!) + http-client.ts
 │           ├── hooks/                    # use-summary-stream.ts + use-run-stream.ts
-│           ├── lib/                      # formatters.ts
-│           └── ui/                       # markdown-view.tsx
+│           ├── lib/                      # assets.ts, cn.ts, formatters.ts, model-options.ts, theme.tsx
+│           └── ui/                       # badge, button, card (BentoCard), command, input, logo-placeholder,
+│                                         # markdown-view, model-select, pixel-meter, popover, select, tabs,
+│                                         # textarea, theme-toggle, index.ts
 │
+├── public/assets/                        # Статические ассеты (characters/character-placeholder.jpg)
+├── components.json                       # Конфигурация shadcn-примитивов (алиасы @/shared/ui, @/shared/lib)
 ├── agents/                               # Системные промпты ролей (Git)
 ├── skills/                               # Командные скиллы (Git)
 ├── scripts/check-models.ts               # CLI-проверка доступности всех моделей (`bun run check:models`)
-└── tests/                                # 44 юнит- и интеграционных теста (`bun test`)
+└── tests/                                # 46 юнит- и интеграционных тестов (`bun test`)
 ```
 
 ---
@@ -87,14 +92,14 @@ ai-orchestrator/
 
 ```mermaid
 flowchart TB
-  subgraph FE["Frontend (Partial FSD)"]
+  subgraph FE["Frontend (Partial FSD + Airy Cyber-Atelier)"]
     direction TB
-    FE_MAIN["main.tsx (Entrypoint)"]
-    FE_APP["app/ (app.tsx, use-orchestrator-app.ts)"]
-    FE_PAGES["pages/ (workspace, analytics, architecture, settings)"]
-    FE_WIDGETS["widgets/ (sidebar, stage-stepper, live-stream, launch-task, architecture-diagram)"]
+    FE_MAIN["main.tsx (Entrypoint, Fonts, ThemeProvider)"]
+    FE_APP["app/ (app.tsx, use-orchestrator-app.ts, global.css)"]
+    FE_PAGES["pages/ (workspace, analytics, architecture, settings, dev ui-kit)"]
+    FE_WIDGETS["widgets/ (sidebar, stage-stepper, live-stream, artifact-viewer, launch-task, architecture-diagram)"]
     FE_FEATURES["features/ (directory-picker, hitl-approval)"]
-    FE_SHARED["shared/ (api/http-client, hooks/*-stream, lib/formatters, ui/markdown-view)"]
+    FE_SHARED["shared/ (api/http-client, hooks/*-stream, lib/{theme,model-options,formatters}, ui/{BentoCard,ModelSelect,...})"]
     FE_MAIN --> FE_APP --> FE_PAGES --> FE_WIDGETS --> FE_FEATURES --> FE_SHARED
   end
 
@@ -177,3 +182,20 @@ flowchart LR
   - `openai-codex` — ChatGPT Plus/Pro через OpenAI OAuth (`~/.codex/auth.json`, автоматический refresh токена).
 - **API-ключи из `.env`:** `anthropic`, `openai`, `google`, `openai-compatible` (OpenRouter / Ollama). Ключи никогда не пишутся в SQLite и не отправляются в браузер (в UI отображается только маска последних 4 символов).
 - **Классификатор ошибок (`backend/src/modules/llm/error-classifier.ts`):** не подменяет ошибки общими фразами, а точно различает `insufficient_quota`, `auth_failed`, `model_not_found`, `high_demand`, `rate_limit`, `network` и выводит реальный HTTP-статус и причину.
+
+---
+
+## 4. Дизайн-система Airy Cyber-Atelier (Frontend UI)
+
+- **Стек UI:** Tailwind CSS v4 (`@tailwindcss/vite`, `tw-animate-css`), Radix UI примитивы (`Popover`, `Select`, `Tabs`, `Slot`), `cmdk`, `class-variance-authority`, `lucide-react`.
+- **Темы (Light & Dark):**
+  - Светлая тема (**Showroom Light**) и тёмная тема (**Obsidian Cyber-Atelier**) заданы семантическими CSS-переменными в `frontend/src/app/styles/global.css` (`:root` и `.dark`), включая динамические токены `--model-accent*` и утилиты `.bg-dot-matrix`, `.surface-glass`, `.bg-dither-subtle`.
+  - Контекст темы (`frontend/src/shared/lib/theme.tsx`) поддерживает режимы `light | dark | system` с сохранением в `localStorage` и anti-FOUC inline-скриптом в `frontend/index.html`.
+  - Графики Recharts (`analytics-page.tsx`) и интерактивный SVG-холст (`architecture-diagram.tsx`) подписываются на `useTheme().resolvedTheme` и автоматически перестраивают палитру.
+- **Типографика:** локальные бандлы `@fontsource-variable/geist` (`--font-sans`), `@fontsource-variable/geist-mono` (`--font-mono`) и `@fontsource/silkscreen` + `@fontsource-variable/pixelify-sans` (`--font-pixel`).
+- **Ключевые кастомные компоненты (`frontend/src/shared/ui/`):**
+  - `BentoCard` (`card.tsx`) — стеклянная карточка с опциональными техническими кодами (`techCode`) и угловыми прицелами (`crosshairs`).
+  - `ModelSelect` (`model-select.tsx`) — комбинированный селектор на базе `Popover + cmdk` с поиском, клавиатурной навигацией, превью-карточкой персонажа (`previewSide="right" | "left"`), мини-аватарами на `< md` и пиксельными индикаторами [`PixelMeter`](../frontend/src/shared/ui/pixel-meter.tsx). Используется во всех точках выбора моделей (`launch-task-modal.tsx`, `stage-stepper.tsx`, `settings-page.tsx`).
+  - `model-options.ts` (`frontend/src/shared/lib/model-options.ts`) — адаптер каталога `ModelCatalogEntry → ModelOption` с реестром `MODEL_VISUAL_OVERRIDES` для последующей привязки индивидуального арта персонажей поверх `CHARACTER_PLACEHOLDER_IMAGE`.
+  - `LogoPlaceholder` (`logo-placeholder.tsx`) — изолированная заглушка логотипа в шапке.
+- **Dev-витрина (`/ui-kit`):** подключается лениво через `React.lazy` строго при `import.meta.env.DEV` в `frontend/src/app/app.tsx` и полностью исключена из продакшн-бандла `frontend/dist`.

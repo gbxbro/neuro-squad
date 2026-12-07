@@ -6,6 +6,9 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "types": ["bun"],
+    "paths": {
+      "@/*": ["./frontend/src/*"]
+    },
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,

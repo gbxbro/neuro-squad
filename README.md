@@ -1,8 +1,10 @@
 # AI SDLC Orchestrator
 
-Локальный веб-оркестратор для ежедневной разработки на **Bun + TypeScript + Hono + SQLite (Drizzle) + React 19 + Vite**.
+Локальный веб-оркестратор для ежедневной разработки на **Bun + TypeScript + Hono + SQLite (Drizzle) + React 19 + Vite + Tailwind CSS v4**.
 
 Позволяет параллельно запускать задачи в 5 режимах (`research`, `design`, `quick-fix`, `feature`, `audit`), изолировать правки через `git worktree`, контролировать качество через автоматический **Quality Gate** и **Reviewer** с чистым контекстом, утверждать планы в **HITL**, использовать подписки **Claude Pro/Max OAuth** и **ChatGPT Plus/Pro OAuth**, указывать конкретные файлы/папки через `@mention`, настраивать детальные лимиты (включая безлимит по шагам/токенам/бюджету), сравнивать эффективность LLM-моделей на вкладке аналитики и изучать устройство системы на вкладке **«Архитектура»** с анимированными схемами.
+
+Интерфейс выполнен в дизайн-системе **Airy Cyber-Atelier** с поддержкой светлой (**Showroom Light**) и тёмной (**Obsidian Cyber-Atelier**) тем, парящей glass-навигацией, Bento-карточками и кастомным селектором моделей [`ModelSelect`](frontend/src/shared/ui/model-select.tsx) с превью персонажа и пиксельными метриками.
 
 ---
 
@@ -36,6 +38,8 @@ bun run dev:server
 # Терминал 2: React + Vite UI (http://localhost:5173 с прокси на /api, entrypoint: frontend/src/main.tsx)
 bun run dev:web
 ```
+
+> **Dev-витрина UI-кита:** при запуске `bun run dev:web` доступна изолированная страница `http://localhost:5173/ui-kit` для проверки компонентов дизайн-системы и `ModelSelect` в обеих темах. В продакшн-сборку (`bun run build:web`) она не попадает.
 
 #### Продакшн-режим (один процесс)
 
@@ -80,7 +84,7 @@ bun run start
 
 ## 3. Архитектура (`backend/` + `frontend/`)
 
-Подробная документация, правила слоёв и Mermaid-диаграммы вынесены в [`docs/architecture.md`](docs/architecture.md), а **интерактивные анимированные схемы потоков данных** доступны прямо в веб-интерфейсе на вкладке **«Архитектура»**.
+Подробная документация, правила слоёв, дизайн-система и Mermaid-диаграммы вынесены в [`docs/architecture.md`](docs/architecture.md), а **интерактивные анимированные схемы потоков данных** доступны прямо в веб-интерфейсе на вкладке **«Архитектура»**.
 
 Ключевые принципы:
 - **Чёткое разделение на 2 части** с каноническими точками входа:
@@ -100,26 +104,40 @@ ai-orchestrator/
 │   ├── application/              # event-bus.ts, repo-context.ts, pipeline-engine.ts, run-manager.ts
 │   └── api/                      # schemas.ts + routes/{runs,settings,analytics,instructions,filesystem}-routes.ts
 ├── frontend/
-│   ├── index.html                # HTML-точка входа Vite
+│   ├── index.html                # HTML-точка входа Vite + anti-FOUC скрипт темы
 │   └── src/
-│       ├── main.tsx              # Каноническая точка входа React
-│       ├── app/                  # app.tsx, hooks/use-orchestrator-app.ts, styles/global.css
-│       ├── pages/                # workspace/, analytics/, architecture/, settings/
+│       ├── main.tsx              # Каноническая точка входа React (шрифты + ThemeProvider)
+│       ├── app/                  # app.tsx, hooks/use-orchestrator-app.ts, styles/global.css (Tailwind v4)
+│       ├── pages/                # workspace/, analytics/, architecture/, settings/, ui-kit/ (dev-only)
 │       ├── widgets/              # sidebar/, stage-stepper/, live-stream/, artifact-viewer/, launch-task/, architecture-diagram/
 │       ├── features/             # directory-picker/, hitl-approval/
-│       └── shared/               # api/{contracts,http-client}, hooks/, lib/formatters, ui/markdown-view
+│       └── shared/
+│           ├── api/              # contracts.ts (type-only), http-client.ts
+│           ├── hooks/            # use-summary-stream.ts, use-run-stream.ts
+│           ├── lib/              # assets.ts, cn.ts, formatters.ts, model-options.ts, theme.tsx
+│           └── ui/               # BentoCard, Button, Badge, ModelSelect, PixelMeter, Select, Popover, Tabs, ThemeToggle, LogoPlaceholder, MarkdownView, ...
+├── public/assets/                # Статические ассеты Vite (characters/character-placeholder.jpg и др.)
 ├── agents/                       # Системные промпты ролей (YAML frontmatter + Markdown)
 ├── skills/                       # Общие командные скиллы (YAML frontmatter + Markdown)
-├── docs/architecture.md          # Подробное описание слоёв и Mermaid-схемы
+├── docs/architecture.md          # Подробное описание слоёв, дизайн-системы и Mermaid-схемы
 ├── scripts/check-models.ts       # CLI-проверка доступности моделей
 └── tests/                        # Юнит- и интеграционные тесты
 ```
 
 ---
 
-## 4. Как добавлять режимы, агентов и скиллы
+## 4. Дизайн-система и кастомизация UI
 
-### 4.1. Агенты (`agents/*.md`)
+- **Темы (`Light` / `Dark` / `System`):** управляются через [`ThemeProvider`](frontend/src/shared/lib/theme.tsx) и [`ThemeToggle`](frontend/src/shared/ui/theme-toggle.tsx) в шапке (`localStorage["ai-orchestrator-theme"]`, класс `.dark` на `<html>`, без мигания при загрузке благодаря скрипту в [`frontend/index.html`](frontend/index.html)). Токены палитр и утилиты (`.bg-dot-matrix`, `.surface-glass`, `.bg-dither-subtle`) определены в [`frontend/src/app/styles/global.css`](frontend/src/app/styles/global.css).
+- **Шрифты:** локально подключены через `@fontsource` в [`frontend/src/main.tsx`](frontend/src/main.tsx) — `Geist Variable` (UI), `Geist Mono Variable` (код/метрики/таблицы) и `Silkscreen` / `Pixelify Sans Variable` (пиксельные коды и микро-бейджи).
+- **Персонажи для моделей в `ModelSelect`:** по умолчанию все модели каталога используют заглушку `public/assets/characters/character-placeholder.jpg`. Чтобы привязать индивидуальный арт, акцентный цвет или статы к конкретной модели по её `id`, добавьте запись в `MODEL_VISUAL_OVERRIDES` в [`frontend/src/shared/lib/model-options.ts`](frontend/src/shared/lib/model-options.ts).
+- **Логотип:** в хедере используется изолированный компонент [`LogoPlaceholder`](frontend/src/shared/ui/logo-placeholder.tsx) — при появлении финального логотипа достаточно заменить его реализацию в одном файле.
+
+---
+
+## 5. Как добавлять режимы, агентов и скиллы
+
+### 5.1. Агенты (`agents/*.md`)
 Промпты агентов можно редактировать прямо в браузере (**Настройки -> Редактор agents/ и skills/**) или в Git:
 
 ```markdown
@@ -133,26 +151,26 @@ maxSteps: 30
 Вы — старший разработчик...
 ```
 
-### 4.2. Скиллы (`skills/*.md` и `<repo>/.agents/skills/*.md`)
+### 5.2. Скиллы (`skills/*.md` и `<repo>/.agents/skills/*.md`)
 Загрузчик [`backend/src/modules/instructions/instruction-loader.ts`](backend/src/modules/instructions/instruction-loader.ts) объединяет командные скиллы оркестратора и локальные скиллы целевого проекта (локальные имеют приоритет при совпадении `id`).
 
-### 4.3. Новый режим
+### 5.3. Новый режим
 1. Зарегистрируйте режим в [`backend/src/domain/modes.ts`](backend/src/domain/modes.ts).
 2. Добавьте обработчик стадий в [`backend/src/application/pipeline-engine.ts`](backend/src/application/pipeline-engine.ts).
 3. Добавьте тест в [`tests/pipeline.test.ts`](tests/pipeline.test.ts) и проверьте `bun test` + `bun run typecheck`.
 
 ---
 
-## 5. Скрипты
+## 6. Скрипты
 
 ```bash
 bun run dev:server                  # Бэкенд в watch-режиме (backend/src/index.ts, порт 3333)
-bun run dev:web                     # Фронтенд Vite HMR (frontend/, порт 5173)
+bun run dev:web                     # Фронтенд Vite HMR (frontend/, порт 5173; /ui-kit доступен в dev)
 bun run build:web                   # Продакшн-сборка фронтенда в frontend/dist
 bun run start                       # Запуск сервера + раздача frontend/dist
 bun run check:models                # Живая проверка всех моделей каталога
 bun run check:models openai-codex   # Проверка моделей конкретного провайдера (или по подстроке)
 bun run typecheck                   # Проверка типов TypeScript (tsc --noEmit)
-bun test                            # Запуск всех 44 юнит- и интеграционных тестов
+bun test                            # Запуск всех 46 юнит- и интеграционных тестов
 bun run db:push                     # Применение схемы Drizzle к SQLite
 ```
