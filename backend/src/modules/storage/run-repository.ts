@@ -16,6 +16,7 @@ import {
   type RunStatus,
   type RunStore,
   type SettingKey,
+  type StageApprovalMode,
   type StageDurationStat,
   type StageName,
   type StageRunRecord,
@@ -48,6 +49,7 @@ function mapRunRow(row: typeof runs.$inferSelect): RunRecord {
     worktreePath: row.worktreePath,
     status: row.status as RunStatus,
     currentStage: (row.currentStage as StageName | null) ?? null,
+    stageApprovalMode: (row.stageApprovalMode as StageApprovalMode | null) ?? null,
     outcomeRating: (row.outcomeRating as OutcomeRating | null) ?? null,
     totalMs: row.totalMs,
     totalCostUsd: row.totalCostUsd,
@@ -100,6 +102,7 @@ export class SqliteRunStore implements RunStore {
         worktreePath: input.worktreePath ?? null,
         status: input.status ?? "running",
         currentStage: input.currentStage ?? null,
+        stageApprovalMode: input.stageApprovalMode ?? null,
         outcomeRating: null,
         totalMs: 0,
         totalCostUsd: 0,
@@ -148,6 +151,7 @@ export class SqliteRunStore implements RunStore {
     if (patch.worktreePath !== undefined) updateValues.worktreePath = patch.worktreePath;
     if (patch.status !== undefined) updateValues.status = patch.status;
     if (patch.currentStage !== undefined) updateValues.currentStage = patch.currentStage;
+    if (patch.stageApprovalMode !== undefined) updateValues.stageApprovalMode = patch.stageApprovalMode;
     if (patch.outcomeRating !== undefined) updateValues.outcomeRating = patch.outcomeRating;
     if (patch.totalMs !== undefined) updateValues.totalMs = patch.totalMs;
     if (patch.totalCostUsd !== undefined) updateValues.totalCostUsd = patch.totalCostUsd;

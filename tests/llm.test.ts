@@ -173,6 +173,16 @@ describe("core/llm cost calculation & provider statuses", () => {
     const statuses = runner.getProviderStatuses();
     const byProvider = new Map(statuses.map((s) => [s.provider, s]));
 
+    expect(byProvider.get("google-antigravity")).toEqual({
+      provider: "google-antigravity",
+      configured: false,
+      maskedKey: null,
+      baseUrl: null,
+      authMethod: null,
+      accountLabel: null,
+    });
+    expect(calculateCost("google-antigravity/gemini-4-neon", 1_000_000, 1_000_000)).toBe(0);
+    expect(buildProviderOptions("google-antigravity", "high")).toBeUndefined();
     expect(byProvider.get("claude-code")).toEqual({
       provider: "claude-code",
       configured: false,
@@ -326,6 +336,12 @@ describe("core/llm provider error classification & formatting", () => {
     const realRateLimit = classifyProviderError({ statusCode: 429, message: "Rate limit exceeded, retry in 5s" });
     expect(realRateLimit.category).toBe("rate_limit");
     expect(realRateLimit.retryable).toBe(true);
+
+    // 5b. Subscription usage limit (e.g. Claude Pro "You've hit your limit")
+    const subLimit = classifyProviderError("You've hit your 5-hour limit · resets 6:10pm (Asia/Manila)");
+    expect(subLimit.category).toBe("rate_limit");
+    expect(subLimit.title).toBe("Достигнут лимит подписки");
+    expect(subLimit.retryable).toBe(false);
 
     // 6. Auth & 404 (NOT transient!)
     expect(classifyProviderError({ statusCode: 401, message: "Invalid API key" }).category).toBe("auth_error");

@@ -1,5 +1,5 @@
 import { ArrowUp, Check, Folder, FolderGit2, FolderOpen, Search, X } from "lucide-react";
-import { Badge, BentoCard, Button, Input } from "../../shared/ui";
+import { Badge, Button, Input } from "../../shared/ui";
 import { useDirectoryBrowser } from "./use-directory-browser";
 
 export interface DirectoryPickerModalProps {
@@ -19,32 +19,32 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 			role="dialog"
 			aria-modal="true"
 			aria-label="Выбор директории"
-			className="fixed inset-0 z-[130] flex items-center justify-center bg-background/60 p-4 backdrop-blur-md dark:bg-black/70"
+			className="fixed inset-0 z-[130] flex items-center justify-center bg-black/15 p-5 backdrop-blur-md animate-in fade-in-0 duration-200 dark:bg-black/55"
 			onClick={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
 		>
-			<BentoCard techCode="FS // BROWSE" className="flex max-h-[80vh] w-full max-w-[620px] flex-col overflow-hidden">
-				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-5 py-3.5">
+			<div className="flex max-h-[82vh] w-full max-w-[640px] flex-col overflow-hidden rounded-[30px] surface-glass-strong text-card-foreground">
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline px-6 py-4">
 					<h2 className="m-0 inline-flex items-center gap-2 text-base font-semibold tracking-tight text-foreground">
 						<FolderOpen className="size-4 text-[var(--model-accent)]" />
 						Выбор директории проекта
 					</h2>
-					<Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Закрыть">
+					<Button variant="glass" size="icon-sm" onClick={onClose} aria-label="Закрыть">
 						<X className="size-4" />
 					</Button>
 				</div>
 
-				<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-5">
+				<div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 py-5">
 					{error && (
-						<div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive dark:text-red-200">
+						<div className="rounded-2xl bg-destructive/12 px-4 py-2.5 text-xs text-destructive dark:text-red-200">
 							{error}
 						</div>
 					)}
 
 					{data && (
 						<>
-							<div className="flex flex-wrap items-center gap-1.5">
+							<div className="flex flex-wrap items-center gap-2">
 								{data.quickLinks.map((q) => (
 									<Button
 										key={q.path}
@@ -57,18 +57,18 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 									</Button>
 								))}
 								{data.parentPath && (
-									<Button variant="glass" size="xs" className="ml-auto" onClick={() => void loadDir(data.parentPath!)}>
+									<Button variant="secondary" size="xs" className="ml-auto" onClick={() => void loadDir(data.parentPath!)}>
 										<ArrowUp className="size-3" />
 										На уровень выше
 									</Button>
 								)}
 							</div>
 
-							<div className="flex items-center justify-between gap-2 rounded-xl border border-border/75 bg-secondary/50 px-3 py-2">
+							<div className="flex items-center justify-between gap-2 rounded-2xl bg-foreground/[0.04] px-3.5 py-2.5 dark:bg-white/[0.05]">
 								<span className="truncate font-mono text-xs text-foreground">{data.currentPath}</span>
 								{data.isGitRepo && (
-									<Badge variant="pixel" tone="info" className="shrink-0">
-										GIT
+									<Badge variant="status" tone="info" className="shrink-0">
+										Git
 									</Badge>
 								)}
 							</div>
@@ -76,14 +76,14 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 							<div className="relative">
 								<Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
 								<Input
-									className="h-8 pl-8 text-xs"
+									className="h-9 pl-8.5 text-xs"
 									placeholder="Фильтр папок в текущей директории..."
 									value={filter}
 									onChange={(e) => setFilter(e.target.value)}
 								/>
 							</div>
 
-							<div className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-2xl border border-border/70 bg-background/50 p-1.5 dark:bg-card/45">
+							<div className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-2xl bg-foreground/[0.03] p-2 dark:bg-white/[0.035]">
 								{loading ? (
 									<div className="p-4 text-xs text-muted-foreground">Загрузка...</div>
 								) : filteredEntries.length === 0 ? (
@@ -94,7 +94,7 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 									filteredEntries.map((entry) => (
 										<div
 											key={entry.path}
-											className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-accent/70"
+											className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-foreground/[0.05] dark:hover:bg-white/[0.06]"
 										>
 											<button
 												type="button"
@@ -109,13 +109,13 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 												)}
 												<span className="truncate">{entry.name}</span>
 												{entry.isGitRepo && (
-													<Badge variant="pixel" tone="info" className="px-1.5 py-0 text-[9px]">
-														GIT
+													<Badge variant="status" tone="info" className="px-1.5 py-0 text-[10px]">
+														Git
 													</Badge>
 												)}
 											</button>
 											<Button
-												variant="glass"
+												variant="secondary"
 												size="xs"
 												onClick={() => {
 													onSelect(entry.path, entry.name);
@@ -132,8 +132,8 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 					)}
 				</div>
 
-				<div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 px-5 py-3.5">
-					<Button variant="glass" onClick={onClose}>
+				<div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-hairline px-6 py-4">
+					<Button variant="secondary" onClick={onClose}>
 						Отмена
 					</Button>
 					{data && (
@@ -148,7 +148,7 @@ export function DirectoryPickerModal({ open, initialPath, onClose, onSelect }: D
 						</Button>
 					)}
 				</div>
-			</BentoCard>
+			</div>
 		</div>
 	);
 }

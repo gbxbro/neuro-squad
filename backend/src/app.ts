@@ -78,16 +78,23 @@ export function createApp(deps: ServerDeps): Hono {
     try {
       const candidate = resolveSafePath(frontendDistDir, reqPath);
       if (existsSync(candidate) && statSync(candidate).isFile()) {
-        return new Response(Bun.file(candidate));
+        const isHtml = candidate.endsWith(".html");
+        return new Response(Bun.file(candidate), {
+          headers: isHtml ? { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } : undefined,
+        });
       }
     } catch {
       return c.text("Forbidden", 403);
     }
 
+    if (c.req.path.startsWith("/assets/")) {
+      return c.text("Not found", 404);
+    }
+
     const indexPath = join(frontendDistDir, "index.html");
     if (existsSync(indexPath)) {
       return new Response(Bun.file(indexPath), {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
       });
     }
 

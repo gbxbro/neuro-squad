@@ -64,7 +64,34 @@ export function findClaudeCliCommand(env: Record<string, string | undefined> = p
     };
   }
 
-  // Auto-discover the official Claude Code CLI bundled by Zed
+  // Auto-discover the newer native Claude Code CLI bundled in Zed registry (claude-acp)
+  const zedRegistryClaudeDirs = [
+    join(homedir(), "Library", "Application Support", "Zed", "external_agents", "registry", "claude-acp"),
+    join(homedir(), ".local", "share", "zed", "external_agents", "registry", "claude-acp"),
+  ];
+  for (const baseDir of zedRegistryClaudeDirs) {
+    if (!existsSync(baseDir)) continue;
+    try {
+      const entries = readdirSync(baseDir)
+        .filter((name) => name.startsWith("v_"))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const entry of entries) {
+        const nativeBin = join(baseDir, entry, "claude");
+        if (existsSync(nativeBin)) {
+          const verMatch = entry.match(/^v_([^_]+)/);
+          const ver = verMatch?.[1] ?? entry;
+          return {
+            cmd: [nativeBin],
+            source: `Zed Claude Code (${ver})`,
+          };
+        }
+      }
+    } catch {
+      // Ignore unreadable directory
+    }
+  }
+
+    // Auto-discover the official Claude Code CLI bundled by Zed
   const zedAgentDirs = [
     join(homedir(), "Library", "Application Support", "Zed", "external_agents", "claude-agent-acp"),
     join(homedir(), ".local", "share", "zed", "external_agents", "claude-agent-acp"),

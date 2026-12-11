@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApproveRunPayload,
   ModelCatalogEntry,
   OutcomeRating,
   RetryRunPayload,
   RunDetailResponse,
+  RunStreamEvent,
   StageName,
 } from "../../shared/api/contracts";
 import { httpClient } from "../../shared/api/http-client";
@@ -22,7 +23,16 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [selectedStage, setSelectedStage] = useState<StageName | "all">("all");
+  const [selectedStage, setSelectedStageState] = useState<StageName | "all">("all");
+
+  // Track whether the user manually pinned a stage tab or is auto-following the live stage.
+  const autoFollowRef = useRef(true);
+  const initialStageAppliedForRef = useRef<string | null>(null);
+
+  const setSelectedStage = useCallback((stage: StageName | "all") => {
+    autoFollowRef.current = false;
+    setSelectedStageState(stage);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -48,6 +58,20 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
       const data = await httpClient.getRun(runId);
       setDetail(data);
       setError(null);
+
+      // On first load of a run, focus the paused or currently running stage for manual runs.
+      if (initialStageAppliedForRef.current !== runId) {
+        initialStageAppliedForRef.current = runId;
+        const paused = data.stageState?.pausedStage;
+        const current = data.run.currentStage && data.run.currentStage !== "hitl" ? data.run.currentStage : null;
+        if (data.run.status === "waiting_hitl" && paused) {
+          setSelectedStageState(paused);
+        } else if (data.run.stageApprovalMode === "manual" && current) {
+          setSelectedStageState(current);
+        } else if (data.run.status === "running" && current) {
+          setSelectedStageState(current);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось загрузить задачу");
     } finally {
@@ -56,7 +80,9 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
   }, [runId]);
 
   useEffect(() => {
-    setSelectedStage("all");
+    autoFollowRef.current = true;
+    initialStageAppliedForRef.current = null;
+    setSelectedStageState("all");
     if (!runId) {
       setDetail(null);
       setLoading(false);
@@ -66,10 +92,23 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
     void loadDetail();
   }, [runId, loadDetail]);
 
-  const handleLifecycleEvent = useCallback(() => {
-    void loadDetail();
-    onRefreshRuns();
-  }, [loadDetail, onRefreshRuns]);
+  const handleLifecycleEvent = useCallback(
+    (event: RunStreamEvent) => {
+      if (event.type === "stage_start") {
+        if (autoFollowRef.current) {
+          setSelectedStageState(event.stage);
+        }
+      } else if (event.type === "hitl_waiting") {
+        const pausedTarget = event.stage ?? "planner";
+        if (autoFollowRef.current) {
+          setSelectedStageState(pausedTarget);
+        }
+      }
+      void loadDetail();
+      onRefreshRuns();
+    },
+    [loadDetail, onRefreshRuns],
+  );
 
   const { events, connected } = useRunStream(runId, handleLifecycleEvent);
 
@@ -78,7 +117,8 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
     let prevTextStage: StageName | null = null;
     for (const ev of events) {
       let st: StageName | null = null;
-      if ("stage" in ev && ev.stage) st = ev.stage;
+      if (ev.type === "hitl_waiting") st = ev.stage ?? "hitl";
+      else if ("stage" in ev && ev.stage) st = ev.stage;
       else if (ev.type === "gate_output") st = "gate";
       if (!st) continue;
 
@@ -91,11 +131,25 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
       }
       prevTextStage = null;
 
-      if (ev.type === "tool_call" || ev.type === "error") {
+      if (ev.type === "tool_call" || ev.type === "error" || ev.type === "user_message") {
         counts[st] = (counts[st] ?? 0) + 1;
       }
     }
     return counts;
+  }, [events]);
+
+  const stageEventOutcomes = useMemo(() => {
+    const outcomes: Partial<Record<StageName, "passed" | "failed">> = {};
+    for (const ev of events) {
+      if (ev.type === "stage_start") {
+        delete outcomes[ev.stage];
+      } else if (ev.type === "stage_end") {
+        outcomes[ev.stage] = ev.passed ? "passed" : "failed";
+      } else if (ev.type === "error" && ev.stage) {
+        outcomes[ev.stage] = "failed";
+      }
+    }
+    return outcomes;
   }, [events]);
 
   const handleRetry = useCallback(
@@ -103,6 +157,7 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
       if (!detail) return;
       setBusyAction("retry");
       setError(null);
+      autoFollowRef.current = true;
       try {
         await httpClient.retryRun(detail.run.id, payload);
         await loadDetail();
@@ -154,12 +209,16 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
       if (!detail) return;
       setBusyAction("approve");
       setError(null);
+      // When approving to advance to the next stage, resume auto-following so user sees the next stage immediately.
+      if (payload.action === "approve") {
+        autoFollowRef.current = true;
+      }
       try {
         await httpClient.approveRun(detail.run.id, payload);
         await loadDetail();
         onRefreshRuns();
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Ошибка HITL-действия");
+        setError(err instanceof Error ? err.message : "Ошибка действия по этапу");
       } finally {
         setBusyAction(null);
       }
@@ -193,6 +252,7 @@ export function useWorkspaceRun({ runId, onRefreshRuns, onSelectRun }: UseWorksp
     events,
     connected,
     stageEventCounts,
+    stageEventOutcomes,
     handleRetry,
     handleStop,
     handleComplete,

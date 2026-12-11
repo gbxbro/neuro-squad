@@ -2,8 +2,30 @@ import { generateText, streamText } from "ai";
 import type { ModelCatalogEntry, ProviderId } from "../../domain/types";
 import { buildClaudeCodeEnv, findClaudeCliCommand } from "./claude-code-oauth";
 import { classifyProviderError, type ModelCheckResult } from "./error-classifier";
+import {
+  ANTIGRAVITY_SUPPORTED_MODELS,
+  getGoogleAntigravityAuthStatus,
+  probeGoogleAntigravityModel,
+} from "./google-antigravity-oauth";
 import { DEFAULT_MODEL_CATALOG } from "./model-catalog";
 import { createLanguageModel, getProviderStatuses } from "./provider-registry";
+
+function extractClaudeProbeError(stdoutText: string, stderrText: string, exitCode: number): string {
+  const trimmedOut = stdoutText.trim();
+  if (trimmedOut.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmedOut) as { result?: unknown; errors?: unknown[] };
+      const errs = Array.isArray(parsed.errors)
+        ? parsed.errors.filter((e): e is string => typeof e === "string" && e.trim().length > 0)
+        : [];
+      if (errs.length > 0) return errs.join("; ");
+      if (typeof parsed.result === "string" && parsed.result.trim()) return parsed.result.trim();
+    } catch {
+      // fall through
+    }
+  }
+  return stderrText.trim() || trimmedOut || `Exit code ${exitCode}`;
+}
 
 async function probeSingleModel(
   entry: ModelCatalogEntry,
@@ -13,18 +35,52 @@ async function probeSingleModel(
 ): Promise<ModelCheckResult> {
   const startedAt = Date.now();
   if (!configuredProviders.has(entry.provider)) {
+    const isOAuth =
+      entry.provider === "claude-code" || entry.provider === "openai-codex" || entry.provider === "google-antigravity";
     return {
       modelId: entry.id,
       label: entry.label,
       provider: entry.provider,
       ok: false,
       status: "not_configured",
-      title: entry.provider === "claude-code" ? "Нужен вход через OAuth" : "Провайдер не настроен в .env",
+      title: isOAuth ? "Нужен вход через OAuth" : "Провайдер не настроен в .env",
       detail: "",
       httpStatus: null,
       errorCode: null,
       latencyMs: 0,
     };
+  }
+
+  if (entry.provider === "google-antigravity") {
+    try {
+      const probed = await probeGoogleAntigravityModel(entry.model, env);
+      return {
+        modelId: entry.id,
+        label: entry.label,
+        provider: entry.provider,
+        ok: true,
+        status: "ok",
+        title: "Работает",
+        detail: probed.tierLabel ? `${probed.tierLabel} · ${probed.text}` : probed.text,
+        httpStatus: 200,
+        errorCode: null,
+        latencyMs: Date.now() - startedAt,
+      };
+    } catch (err) {
+      const c = classifyProviderError(err);
+      return {
+        modelId: entry.id,
+        label: entry.label,
+        provider: entry.provider,
+        ok: false,
+        status: c.category,
+        title: c.title,
+        detail: c.detail,
+        httpStatus: c.httpStatus,
+        errorCode: c.errorCode,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
   }
 
   if (entry.provider === "claude-code") {
@@ -96,7 +152,8 @@ async function probeSingleModel(
               ok: true,
               status: "ok",
               title: "Работает",
-              detail: typeof parsed.result === "string" && parsed.result.trim() ? parsed.result.trim().slice(0, 80) : "OK",
+              detail:
+                typeof parsed.result === "string" && parsed.result.trim() ? parsed.result.trim().slice(0, 80) : "OK",
               httpStatus: null,
               errorCode: null,
               latencyMs,
@@ -131,7 +188,8 @@ async function probeSingleModel(
         }
       }
 
-      const c = classifyProviderError(stderrText.trim() || stdoutText.trim() || `Exit code ${exitCode}`);
+      const rawErr = extractClaudeProbeError(stdoutText, stderrText, exitCode);
+      const c = classifyProviderError(rawErr);
       return {
         modelId: entry.id,
         label: entry.label,
@@ -170,7 +228,7 @@ async function probeSingleModel(
         prompt: "Reply with OK",
         maxRetries: 0,
         providerOptions: { openai: { store: false, strictJsonSchema: false, reasoningEffort: "low" } },
-        abortSignal: AbortSignal.timeout(15_000),
+        abortSignal: AbortSignal.timeout(20_000),
         onError: () => {},
       });
       let streamErr: unknown = null;
@@ -200,7 +258,16 @@ async function probeSingleModel(
       prompt: "Reply with OK",
       maxOutputTokens: 16,
       maxRetries: 0,
-      abortSignal: AbortSignal.timeout(15_000),
+      ...(entry.provider === "google"
+        ? {
+            providerOptions: {
+              google: {
+                thinkingConfig: { thinkingLevel: "low" },
+              },
+            },
+          }
+        : {}),
+      abortSignal: AbortSignal.timeout(25_000),
     });
     return {
       modelId: entry.id,
@@ -216,14 +283,22 @@ async function probeSingleModel(
     };
   } catch (err) {
     const c = classifyProviderError(err);
+    const hasAntigravityFallback =
+      entry.provider === "google" &&
+      ANTIGRAVITY_SUPPORTED_MODELS.has(entry.model) &&
+      (c.category === "free_tier_quota" || c.category === "quota_exceeded") &&
+      getGoogleAntigravityAuthStatus(env).configured;
+
     return {
       modelId: entry.id,
       label: entry.label,
       provider: entry.provider,
-      ok: false,
-      status: c.category,
-      title: c.title,
-      detail: c.detail,
+      ok: hasAntigravityFallback,
+      status: hasAntigravityFallback ? "ok" : c.category,
+      title: hasAntigravityFallback ? "Работает (авто-фолбэк на Google AI Pro OAuth)" : c.title,
+      detail: hasAntigravityFallback
+        ? `AI Studio Free Tier (лимит 0) — при запуске автоматически используется подписка Google AI Pro (google-antigravity/${entry.model}).`
+        : c.detail,
       httpStatus: c.httpStatus,
       errorCode: c.errorCode,
       latencyMs: Date.now() - startedAt,

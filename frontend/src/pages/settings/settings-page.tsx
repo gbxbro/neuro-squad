@@ -1,4 +1,5 @@
 import {
+	ArrowUpDown,
 	CheckCircle2,
 	ExternalLink,
 	FileCode,
@@ -14,17 +15,21 @@ import {
 	Sliders,
 	Trash2,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { DirectoryPickerModal } from "../../features/directory-picker/directory-picker-modal";
-import type { ProviderId, ReasoningEffort } from "../../shared/api/contracts";
+import type { ReasoningEffort } from "../../shared/api/contracts";
+import { type CharacterTier, TIER_ORDER, TIER_RANK, TIER_STYLES } from "../../shared/lib/character-roster";
+import { cn } from "../../shared/lib/cn";
 import { EFFORT_OPTIONS } from "../../shared/lib/formatters";
-import { ensureModelOption, mapCatalogToModelOptions } from "../../shared/lib/model-options";
+import { ensureModelOption, mapCatalogToModelOptions, resolveModelPower } from "../../shared/lib/model-options";
 import {
 	Badge,
 	BentoCard,
 	Button,
+	EFFORT_UNDERGLOW,
 	Input,
 	ModelSelect,
+	RangeSlider,
 	Select,
 	SelectContent,
 	SelectItem,
@@ -32,82 +37,132 @@ import {
 	SelectValue,
 	Textarea,
 } from "../../shared/ui";
-import { PROVIDER_META, PROVIDERS, ROLES, useSettingsState } from "./use-settings-state";
+import { PROVIDER_META, ROLES, useSettingsState } from "./use-settings-state";
+
+type CatalogSortKey = "tier_desc" | "tier_asc" | "power" | "name" | "provider" | "input_asc" | "output_asc";
 
 export function SettingsPage() {
 	const s = useSettingsState();
+	const [catalogTierFilter, setCatalogTierFilter] = useState<CharacterTier | "all">("all");
+	const [catalogSort, setCatalogSort] = useState<CatalogSortKey>("tier_desc");
 
 	const modelOptions = useMemo(() => mapCatalogToModelOptions(s.catalog), [s.catalog]);
 
+	const enrichedCatalog = useMemo(() => {
+		const optionById = new Map(modelOptions.map((opt) => [opt.id, opt]));
+		return s.catalog.map((entry) => {
+			const opt = optionById.get(entry.id);
+			const powerInfo = opt ? resolveModelPower(opt) : { power: 80, tier: "A" as CharacterTier };
+			return {
+				entry,
+				power: powerInfo.power,
+				tier: powerInfo.tier,
+			};
+		});
+	}, [s.catalog, modelOptions]);
+
+	const tierCounts = useMemo(() => {
+		const counts: Record<CharacterTier, number> = { S: 0, A: 0, B: 0, C: 0 };
+		for (const item of enrichedCatalog) {
+			counts[item.tier] += 1;
+		}
+		return counts;
+	}, [enrichedCatalog]);
+
+	const sortedCatalog = useMemo(() => {
+		const filtered =
+			catalogTierFilter === "all" ? enrichedCatalog : enrichedCatalog.filter((item) => item.tier === catalogTierFilter);
+
+		return [...filtered].sort((a, b) => {
+			switch (catalogSort) {
+				case "tier_desc":
+					return TIER_RANK[a.tier] - TIER_RANK[b.tier] || b.power - a.power || a.entry.label.localeCompare(b.entry.label);
+				case "tier_asc":
+					return TIER_RANK[b.tier] - TIER_RANK[a.tier] || a.power - b.power || a.entry.label.localeCompare(b.entry.label);
+				case "power":
+					return b.power - a.power || a.entry.label.localeCompare(b.entry.label);
+				case "name":
+					return a.entry.label.localeCompare(b.entry.label);
+				case "provider":
+					return (
+						a.entry.provider.localeCompare(b.entry.provider) || TIER_RANK[a.tier] - TIER_RANK[b.tier] || b.power - a.power
+					);
+				case "input_asc":
+					return a.entry.inputCostPer1M - b.entry.inputCostPer1M || b.power - a.power;
+				case "output_asc":
+					return a.entry.outputCostPer1M - b.entry.outputCostPer1M || b.power - a.power;
+			}
+		});
+	}, [enrichedCatalog, catalogTierFilter, catalogSort]);
+
 	return (
-		<div className="h-full overflow-y-auto px-4 pt-2 pb-8 sm:px-6">
-			<div className="mx-auto flex w-full max-w-[1380px] flex-col gap-5">
+		<div className="h-full overflow-y-auto pt-2 pb-12">
+			<div className="mx-auto flex w-full max-w-[1380px] flex-col gap-6">
 				<div className="flex flex-wrap items-start justify-between gap-4">
 					<div>
-						<div className="flex items-center gap-2.5">
-							<span className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--model-accent)]/30 bg-[var(--model-accent)]/12 text-cyan-700 dark:text-[var(--model-accent)]">
-								<Settings className="size-4" />
-							</span>
-							<h1 className="m-0 text-xl font-semibold tracking-tight text-foreground">Настройки оркестратора</h1>
-						</div>
+						<h1 className="m-0 text-[34px] leading-[1.05] font-normal tracking-[-0.035em] text-foreground">
+							Настройки оркестратора
+						</h1>
 						<p className="mt-1.5 mb-0 text-xs leading-relaxed text-muted-foreground">
-							Подписки Claude Pro/Max и ChatGPT Plus/Pro работают через официальный OAuth (как в Zed); API-ключи читаются
-							только из{" "}
-							<code className="rounded bg-secondary/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground">.env</code>;
-							промпты и скиллы — в Git (
-							<code className="rounded bg-secondary/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground">agents/*.md</code>,{" "}
-							<code className="rounded bg-secondary/80 px-1.5 py-0.5 font-mono text-[11px] text-foreground">skills/*.md</code>
+							Подписки Claude Pro/Max, ChatGPT Plus/Pro и Google AI Pro работают через официальный OAuth; API-ключи читаются только из{" "}
+							<code className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+								.env
+							</code>
+							; промпты и скиллы — в Git (
+							<code className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+								agents/*.md
+							</code>
+							,{" "}
+							<code className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+								skills/*.md
+							</code>
 							).
 						</p>
 					</div>
 				</div>
 
-				<div className="surface-glass inline-flex w-fit flex-wrap items-center gap-1.5 rounded-full p-1">
+				{/* Frosted section tiles (Luxon nav style) */}
+				<div className="flex flex-wrap items-center gap-2">
 					<Button
-						variant="pill"
-						size="sm"
+						variant="tab"
+						className="h-10 px-4 text-[13px]"
 						data-active={s.section === "providers"}
-						className="border-0 shadow-none"
 						onClick={() => s.setSection("providers")}
 					>
 						<KeyRound className="size-3.5" />
 						Провайдеры и OAuth
 					</Button>
 					<Button
-						variant="pill"
-						size="sm"
+						variant="tab"
+						className="h-10 px-4 text-[13px]"
 						data-active={s.section === "models"}
-						className="border-0 shadow-none"
 						onClick={() => s.setSection("models")}
 					>
 						<Sliders className="size-3.5" />
 						Модели и пресеты
 					</Button>
 					<Button
-						variant="pill"
-						size="sm"
+						variant="tab"
+						className="h-10 px-4 text-[13px]"
 						data-active={s.section === "repos"}
-						className="border-0 shadow-none"
 						onClick={() => s.setSection("repos")}
 					>
 						<FolderGit2 className="size-3.5" />
 						Репозитории
 					</Button>
 					<Button
-						variant="pill"
-						size="sm"
+						variant="tab"
+						className="h-10 px-4 text-[13px]"
 						data-active={s.section === "limits"}
-						className="border-0 shadow-none"
 						onClick={() => s.setSection("limits")}
 					>
 						<Settings className="size-3.5" />
 						Лимиты и TTL
 					</Button>
 					<Button
-						variant="pill"
-						size="sm"
+						variant="tab"
+						className="h-10 px-4 text-[13px]"
 						data-active={s.section === "instructions"}
-						className="border-0 shadow-none"
 						onClick={() => s.setSection("instructions")}
 					>
 						<FileCode className="size-3.5" />
@@ -116,29 +171,29 @@ export function SettingsPage() {
 				</div>
 
 				{s.error && (
-					<div className="rounded-2xl border border-destructive/35 bg-destructive/10 px-4 py-2.5 text-xs text-destructive dark:text-red-300">
-						{s.error}
-					</div>
+					<div className="rounded-2xl bg-destructive/12 px-4 py-3 text-xs text-destructive dark:text-red-300">{s.error}</div>
 				)}
 				{s.notice && (
-					<div className="flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+					<div className="flex items-center gap-2 rounded-2xl bg-emerald-500/12 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300">
 						<CheckCircle2 className="size-4 shrink-0" />
 						<span>{s.notice}</span>
 					</div>
 				)}
 
 				{s.section === "providers" && (
-					<BentoCard techCode="AUTH // 01" className="flex flex-col gap-4 p-5">
-						<div className="flex flex-wrap items-start justify-between gap-3 pr-24">
+					<div className="flex flex-col gap-5">
+						<div className="flex flex-wrap items-center justify-between gap-4">
 							<div>
-								<h2 className="m-0 text-sm font-semibold tracking-tight text-foreground">Провайдеры (OAuth и .env)</h2>
+								<h2 className="m-0 text-base font-semibold tracking-tight text-foreground">Провайдеры (OAuth и .env)</h2>
 								<p className="mt-1 mb-0 text-xs text-muted-foreground">
 									Токены и секреты никогда не сохраняются в SQLite и не передаются во фронтенд. После правки{" "}
-									<code className="rounded bg-secondary/80 px-1 py-0.5 font-mono text-[11px] text-foreground">.env</code>{" "}
+									<code className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+										.env
+									</code>{" "}
 									перезапустите сервер.
 								</p>
 							</div>
-							<div className="flex flex-wrap items-center gap-2">
+							<div className="flex flex-wrap items-center gap-2.5">
 								<Button
 									variant="glass"
 									size="sm"
@@ -161,27 +216,22 @@ export function SettingsPage() {
 							</div>
 						</div>
 
-						<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+						{/* Floating glass cards directly on showroom canvas — zero nested frames */}
+						<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 							{s.providers.map((p) => {
 								const check = s.providerChecks[p.provider];
 								const meta = PROVIDER_META[p.provider];
 								const isClaudeCode = p.provider === "claude-code";
 								const isOpenAiCodex = p.provider === "openai-codex";
-								const isOAuthProvider = isClaudeCode || isOpenAiCodex;
+								const isGoogleAntigravity = p.provider === "google-antigravity";
+								const isOAuthProvider = isClaudeCode || isOpenAiCodex || isGoogleAntigravity;
 
 								return (
-									<div
-										key={p.provider}
-										className={`flex flex-col gap-2 rounded-2xl border p-4 transition-colors ${
-											isOAuthProvider
-												? "border-[var(--model-accent)]/40 bg-[var(--model-accent)]/[0.04] dark:bg-[var(--model-accent)]/[0.06]"
-												: "border-border/75 bg-background/55 dark:bg-background/35"
-										}`}
-									>
+									<BentoCard key={p.provider} className="flex flex-col gap-2.5 p-6">
 										<div className="flex items-center justify-between gap-2">
 											<div className="flex min-w-0 items-center gap-2">
-												<strong className="truncate font-mono text-[13px] font-semibold text-foreground">{meta.label}</strong>
-												{isClaudeCode && p.baseUrl && (
+												<strong className="truncate font-mono text-sm font-semibold text-foreground">{meta.label}</strong>
+												{(isClaudeCode || isGoogleAntigravity) && p.baseUrl && (
 													<span className="truncate font-mono text-[11px] text-muted-foreground">· {p.baseUrl}</span>
 												)}
 											</div>
@@ -204,18 +254,26 @@ export function SettingsPage() {
 													? `OAuth активен: ${p.accountLabel ?? "ChatGPT Plus/Pro"}`
 													: "Нажмите кнопку ниже — откроется вход OpenAI в браузере (сохраняется в ~/.codex/auth.json)"}
 											</div>
+										) : isGoogleAntigravity ? (
+											<div className="font-mono text-xs text-foreground/85">
+												{p.configured
+													? `OAuth активен: ${p.accountLabel ?? "Google AI Pro"}`
+													: p.baseUrl
+														? "Antigravity ACP найден — войдите через Google OAuth в браузере один раз"
+														: "Antigravity ACP не найден — установите Google Antigravity в Zed или задайте ANTIGRAVITY_ACP_PATH"}
+											</div>
 										) : (
 											<div className="font-mono text-xs text-foreground/85">
 												{p.maskedKey ?? p.baseUrl ?? `Задайте ${meta.envVar} в .env`}
 											</div>
 										)}
 
-										<div className="text-[11px] leading-relaxed text-muted-foreground">{meta.hint}</div>
+										<div className="text-xs leading-relaxed text-muted-foreground">{meta.hint}</div>
 
 										{isClaudeCode ? (
 											<div className="mt-1 flex items-center gap-2">
 												<Button
-													variant={p.configured ? "glass" : "default"}
+													variant={p.configured ? "secondary" : "default"}
 													size="sm"
 													disabled={s.loggingInClaude || !p.baseUrl}
 													onClick={() => void s.handleClaudeOAuthLogin()}
@@ -231,7 +289,7 @@ export function SettingsPage() {
 										) : isOpenAiCodex ? (
 											<div className="mt-1 flex items-center gap-2">
 												<Button
-													variant={p.configured ? "glass" : "default"}
+													variant={p.configured ? "secondary" : "default"}
 													size="sm"
 													disabled={s.loggingInCodex}
 													onClick={() => void s.handleOpenAiCodexOAuthLogin()}
@@ -244,13 +302,29 @@ export function SettingsPage() {
 															: "Войти через ChatGPT OAuth"}
 												</Button>
 											</div>
+										) : isGoogleAntigravity ? (
+											<div className="mt-1 flex items-center gap-2">
+												<Button
+													variant={p.configured ? "secondary" : "default"}
+													size="sm"
+													disabled={s.loggingInGoogle || !p.baseUrl}
+													onClick={() => void s.handleGoogleAntigravityOAuthLogin()}
+												>
+													<LogIn className="size-3.5" />
+													{s.loggingInGoogle
+														? "Ожидание входа в браузере..."
+														: p.configured
+															? "Переавторизоваться через OAuth"
+															: "Войти через Google OAuth"}
+												</Button>
+											</div>
 										) : (
 											meta.keyUrl && (
 												<a
 													href={meta.keyUrl}
 													target="_blank"
 													rel="noreferrer"
-													className="mt-0.5 inline-flex w-fit items-center gap-1.5 text-xs font-medium text-cyan-700 transition-colors hover:underline dark:text-[var(--model-accent)]"
+													className="mt-1 inline-flex w-fit items-center gap-1.5 text-xs font-medium text-cyan-700 transition-colors hover:underline dark:text-[var(--model-accent)]"
 												>
 													<ExternalLink className="size-3" />
 													<span>Получить ключ: {meta.keyLabel}</span>
@@ -259,28 +333,28 @@ export function SettingsPage() {
 										)}
 
 										{check && <div className="text-[11px] text-muted-foreground">{check.message}</div>}
-									</div>
+									</BentoCard>
 								);
 							})}
 						</div>
 
 						{s.modelChecks && (
-							<div className="mt-2 flex flex-col gap-2.5">
+							<BentoCard className="flex flex-col gap-4 p-6">
 								<div className="text-sm font-semibold text-foreground">
 									Результаты реальной проверки моделей ({s.modelChecks.filter((m) => m.ok).length} / {s.modelChecks.length}{" "}
 									работают)
 								</div>
-								<div className="overflow-x-auto rounded-2xl border border-border/75 bg-background/50 dark:bg-background/30">
+								<div className="overflow-x-auto">
 									<table className="w-full border-collapse text-left text-xs">
 										<thead>
-											<tr className="border-b border-border/75 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-												<th className="px-3.5 py-2.5">Модель</th>
-												<th className="px-3.5 py-2.5">Статус</th>
-												<th className="px-3.5 py-2.5">Ответ API / подробности</th>
-												<th className="px-3.5 py-2.5 text-right">Время</th>
+											<tr className="border-b border-border/50 text-[11px] font-medium text-muted-foreground">
+												<th className="py-2.5 pr-4">Модель</th>
+												<th className="px-4 py-2.5">Статус</th>
+												<th className="px-4 py-2.5">Ответ API / подробности</th>
+												<th className="py-2.5 pl-4 text-right">Время</th>
 											</tr>
 										</thead>
-										<tbody className="divide-y divide-border/50">
+										<tbody className="divide-y divide-border/35">
 											{s.modelChecks.map((m) => {
 												const tone = m.ok
 													? "success"
@@ -290,23 +364,23 @@ export function SettingsPage() {
 															? "warning"
 															: "danger";
 												return (
-													<tr key={m.modelId} className="transition-colors hover:bg-accent/40">
-														<td className="px-3.5 py-2.5">
+													<tr key={m.modelId} className="transition-colors hover:bg-foreground/[0.025] dark:hover:bg-white/[0.03]">
+														<td className="py-3 pr-4">
 															<div className="font-medium text-foreground">{m.label}</div>
 															<div className="font-mono text-[11px] text-muted-foreground">{m.modelId}</div>
 														</td>
-														<td className="px-3.5 py-2.5 whitespace-nowrap">
+														<td className="px-4 py-3 whitespace-nowrap">
 															<Badge variant="status" tone={tone} dot={m.ok}>
 																{m.ok ? "Работает" : m.title}
 															</Badge>
 														</td>
-														<td className="max-w-[420px] px-3.5 py-2.5 text-xs text-muted-foreground">
+														<td className="max-w-[420px] px-4 py-3 text-xs text-muted-foreground">
 															{m.httpStatus && !m.ok && (
 																<span className="mr-1.5 font-mono font-medium text-foreground">HTTP {m.httpStatus}</span>
 															)}
 															{m.detail || "—"}
 														</td>
-														<td className="px-3.5 py-2.5 text-right font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+														<td className="py-3 pl-4 text-right font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
 															{m.latencyMs > 0 ? `${m.latencyMs}ms` : "—"}
 														</td>
 													</tr>
@@ -315,121 +389,148 @@ export function SettingsPage() {
 										</tbody>
 									</table>
 								</div>
-							</div>
+							</BentoCard>
 						)}
-					</BentoCard>
+					</div>
 				)}
 
 				{s.section === "models" && s.settings && (
-					<div className="flex flex-col gap-5">
-						<BentoCard techCode="CATALOG // 02" className="flex flex-col gap-4 p-5">
-							<div className="pr-28">
-								<h2 className="m-0 text-sm font-semibold tracking-tight text-foreground">
-									Каталог моделей и тарифы ($ / 1M токенов)
-								</h2>
-								<p className="mt-1 mb-0 text-xs text-muted-foreground">
-									Доступные модели для выбора в оркестраторе, пресетах и переключении на этапе.
-								</p>
+					<div className="flex flex-col gap-6">
+						<BentoCard className="flex flex-col gap-5 p-6">
+							<div className="flex flex-wrap items-start justify-between gap-4">
+								<div>
+									<h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
+										Каталог моделей и тарифы ($ / 1M токенов)
+									</h2>
+									<p className="mt-1 mb-0 text-xs text-muted-foreground">
+										Доступные модели оркестратора с ранжированием по тирам (S-TIER → C-TIER) и тарифам.
+									</p>
+								</div>
+
+								<div className="flex flex-wrap items-center gap-2">
+									<div className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="Фильтр по тиру">
+										<button
+											type="button"
+											onClick={() => setCatalogTierFilter("all")}
+											className={cn(
+												"inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-pixel text-[10px] tracking-[0.08em] uppercase transition-all",
+												catalogTierFilter === "all"
+													? "bg-primary text-primary-foreground shadow-sm"
+													: "surface-tile text-muted-foreground hover:text-foreground",
+											)}
+										>
+											Все
+											<span className="font-mono text-[10px] opacity-75">{enrichedCatalog.length}</span>
+										</button>
+										{TIER_ORDER.map((tier) => {
+											const style = TIER_STYLES[tier];
+											const active = catalogTierFilter === tier;
+											return (
+												<button
+													key={tier}
+													type="button"
+													onClick={() => setCatalogTierFilter(active ? "all" : tier)}
+													className={cn(
+														"inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-pixel text-[10px] tracking-[0.08em] uppercase transition-all",
+														active ? "text-white shadow-sm" : "surface-tile text-muted-foreground hover:text-foreground",
+													)}
+													style={active ? { backgroundColor: style.hex, boxShadow: `0 0 12px rgba(${style.rgb}, 0.4)` } : undefined}
+												>
+													<span className="size-1.5 rounded-full" style={{ backgroundColor: active ? "#ffffff" : style.hex }} />
+													{style.label}
+													<span className="font-mono text-[10px] opacity-80">{tierCounts[tier]}</span>
+												</button>
+											);
+										})}
+									</div>
+
+									<div className="flex items-center gap-1.5">
+										<ArrowUpDown className="size-3.5 text-muted-foreground" />
+										<Select value={catalogSort} onValueChange={(val) => setCatalogSort(val as CatalogSortKey)}>
+											<SelectTrigger size="sm" className="h-8 min-w-[180px] text-xs" aria-label="Сортировка моделей">
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value="tier_desc">По тиру (S → C)</SelectItem>
+												<SelectItem value="tier_asc">По тиру (C → S)</SelectItem>
+												<SelectItem value="power">По силе (PWR ↓)</SelectItem>
+												<SelectItem value="name">По названию (A → Z)</SelectItem>
+												<SelectItem value="provider">По провайдеру</SelectItem>
+												<SelectItem value="input_asc">По цене Input ↑</SelectItem>
+												<SelectItem value="output_asc">По цене Output ↑</SelectItem>
+											</SelectContent>
+										</Select>
+									</div>
+								</div>
 							</div>
 
-							<div className="overflow-x-auto rounded-2xl border border-border/75 bg-background/50 dark:bg-background/30">
+							<div className="overflow-x-auto">
 								<table className="w-full border-collapse text-left text-xs">
 									<thead>
-										<tr className="border-b border-border/75 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-											<th className="px-3.5 py-2.5">ID</th>
-											<th className="px-3.5 py-2.5">Название</th>
-											<th className="px-3.5 py-2.5">Input / 1M</th>
-											<th className="px-3.5 py-2.5">Output / 1M</th>
-											<th className="px-3.5 py-2.5 text-right" />
+										<tr className="border-b border-border/50 text-[11px] font-medium text-muted-foreground">
+											<th className="py-2.5 pr-4">Тир</th>
+											<th className="px-4 py-2.5">Название</th>
+											<th className="px-4 py-2.5">ID</th>
+											<th className="px-4 py-2.5">Input / 1M</th>
+											<th className="py-2.5 pl-4 text-right">Output / 1M</th>
 										</tr>
 									</thead>
-									<tbody className="divide-y divide-border/50">
-										{s.catalog.map((m) => (
-											<tr key={m.id} className="transition-colors hover:bg-accent/40">
-												<td className="px-3.5 py-2.5 font-mono text-[12px] text-foreground">{m.id}</td>
-												<td className="px-3.5 py-2.5 font-medium text-foreground">{m.label}</td>
-												<td className="px-3.5 py-2.5 font-mono text-muted-foreground tabular-nums">${m.inputCostPer1M}</td>
-												<td className="px-3.5 py-2.5 font-mono text-muted-foreground tabular-nums">${m.outputCostPer1M}</td>
-												<td className="px-3.5 py-2.5 text-right">
-													<Button
-														variant="destructive"
-														size="icon-sm"
-														onClick={() => void s.handleDeleteModel(m.id)}
-														title="Удалить модель"
-													>
-														<Trash2 className="size-3.5" />
-													</Button>
+									<tbody className="divide-y divide-border/35">
+										{sortedCatalog.length === 0 ? (
+											<tr>
+												<td colSpan={5} className="py-8 text-center text-xs text-muted-foreground">
+													Моделей выбранного тира в каталоге нет.
 												</td>
 											</tr>
-										))}
+										) : (
+											sortedCatalog.map(({ entry: m, tier, power }) => {
+												const tierStyle = TIER_STYLES[tier];
+												return (
+													<tr key={m.id} className="transition-colors hover:bg-foreground/[0.025] dark:hover:bg-white/[0.03]">
+														<td className="py-3 pr-4 whitespace-nowrap">
+															<span className="inline-flex items-center gap-2">
+																<span
+																	className="inline-flex items-center rounded-lg px-2 py-1 font-pixel text-[10px] leading-none tracking-[0.08em] text-white uppercase"
+																	style={{
+																		backgroundColor: tierStyle.hex,
+																		boxShadow: `0 0 10px rgba(${tierStyle.rgb}, 0.3)`,
+																	}}
+																>
+																	{tierStyle.label}
+																</span>
+																<span className="font-pixel text-[10px] text-muted-foreground tabular-nums">{power}</span>
+															</span>
+														</td>
+														<td className="px-4 py-3 font-medium text-foreground">{m.label}</td>
+														<td className="px-4 py-3 font-mono text-[12px] text-muted-foreground">{m.id}</td>
+														<td className="px-4 py-3 font-mono text-muted-foreground tabular-nums">${m.inputCostPer1M}</td>
+														<td className="py-3 pl-4 text-right font-mono text-muted-foreground tabular-nums">
+															${m.outputCostPer1M}
+														</td>
+													</tr>
+												);
+											})
+										)}
 									</tbody>
 								</table>
 							</div>
-
-							<div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-2 lg:grid-cols-[160px_minmax(0,1fr)_minmax(0,1fr)_110px_110px_auto]">
-								<Select
-									value={s.newModel.provider}
-									onValueChange={(val) => s.setNewModel({ ...s.newModel, provider: val as ProviderId })}
-								>
-									<SelectTrigger aria-label="Провайдер новой модели">
-										<SelectValue placeholder="Провайдер" />
-									</SelectTrigger>
-									<SelectContent>
-										{PROVIDERS.map((p) => (
-											<SelectItem key={p} value={p}>
-												{p}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-
-								<Input
-									className="font-mono text-xs"
-									placeholder="model-name"
-									value={s.newModel.model}
-									onChange={(e) => s.setNewModel({ ...s.newModel, model: e.target.value })}
-								/>
-								<Input
-									placeholder="Отображаемое имя"
-									value={s.newModel.label}
-									onChange={(e) => s.setNewModel({ ...s.newModel, label: e.target.value })}
-								/>
-								<Input
-									className="font-mono text-xs tabular-nums"
-									type="number"
-									step="0.01"
-									placeholder="In $/1M"
-									value={s.newModel.inputCostPer1M}
-									onChange={(e) => s.setNewModel({ ...s.newModel, inputCostPer1M: e.target.value })}
-								/>
-								<Input
-									className="font-mono text-xs tabular-nums"
-									type="number"
-									step="0.01"
-									placeholder="Out $/1M"
-									value={s.newModel.outputCostPer1M}
-									onChange={(e) => s.setNewModel({ ...s.newModel, outputCostPer1M: e.target.value })}
-								/>
-								<Button variant="default" size="sm" disabled={s.saving} onClick={() => void s.handleAddModel()}>
-									<Plus className="size-3.5" />
-									Добавить
-								</Button>
-							</div>
 						</BentoCard>
 
-						<BentoCard techCode="MATRIX // 03" className="flex flex-col gap-4 p-5">
-							<div className="flex flex-wrap items-start justify-between gap-3 pr-24">
+						<BentoCard className="flex flex-col gap-5 p-6">
+							<div className="flex flex-wrap items-start justify-between gap-3">
 								<div>
-									<h2 className="m-0 text-sm font-semibold tracking-tight text-foreground">
+									<h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
 										Матрица дефолтных моделей и пресеты
 									</h2>
 									<p className="mt-1 mb-0 text-xs text-muted-foreground">
 										Уровень приоритета 2 (перекрывает{" "}
-										<code className="rounded bg-secondary/80 px-1 py-0.5 font-mono text-[11px] text-foreground">
+										<code className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
 											defaultModel
 										</code>{" "}
 										из{" "}
-										<code className="rounded bg-secondary/80 px-1 py-0.5 font-mono text-[11px] text-foreground">agents/*.md</code>
+										<code className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+											agents/*.md
+										</code>
 										)
 									</p>
 								</div>
@@ -442,6 +543,7 @@ export function SettingsPage() {
 											{
 												role_defaults: s.settings!.role_defaults,
 												role_efforts: s.settings!.role_efforts,
+												role_temperatures: s.settings!.role_temperatures,
 												model_presets: s.settings!.model_presets,
 											},
 											"Матрица моделей и пресеты сохранены.",
@@ -453,45 +555,60 @@ export function SettingsPage() {
 								</Button>
 							</div>
 
-							<div className="overflow-x-auto rounded-2xl border border-border/75 bg-background/50 dark:bg-background/30">
+							<div className="overflow-x-auto">
 								<table className="w-full min-w-[780px] border-collapse text-left text-xs">
 									<thead>
-										<tr className="border-b border-border/75 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-											<th className="w-[140px] px-3.5 py-2.5">Роль</th>
-											<th className="min-w-[210px] px-3.5 py-2.5">По умолчанию (role_defaults)</th>
+										<tr className="border-b border-border/50 text-[11px] font-medium text-muted-foreground">
+											<th className="w-[140px] py-2.5 pr-4">Роль</th>
+											<th className="min-w-[210px] px-3 py-2.5">По умолчанию (role_defaults)</th>
 											{s.settings.model_presets.map((p) => (
-												<th key={p.id} className="min-w-[200px] px-3.5 py-2.5">
+												<th key={p.id} className="min-w-[200px] px-3 py-2.5">
 													{p.label}
 												</th>
 											))}
 										</tr>
 									</thead>
-									<tbody className="divide-y divide-border/50">
+									<tbody className="divide-y divide-border/35">
 										{ROLES.map((role) => {
 											const agentDefaultId = s.instructions?.agents.find((a) => a.id === role)?.defaultModel;
 											const agentDefaultLabel =
 												s.catalog.find((m) => m.id === agentDefaultId)?.label ?? agentDefaultId ?? `agents/${role}.md`;
 											const roleDefaultValue = s.settings!.role_defaults[role] ?? "";
 											const roleDefaultOptions = ensureModelOption(modelOptions, roleDefaultValue);
+											const roleEffort = s.settings!.role_efforts[role] ?? "medium";
+											const roleTemp = s.settings!.role_temperatures?.[role] ?? 0.4;
 
 											return (
-												<tr key={role} className="align-top transition-colors hover:bg-accent/30">
-													<td className="px-3.5 py-3 font-mono text-xs font-semibold text-foreground">{role}</td>
-													<td className="px-3.5 py-2.5">
-														<div className="flex flex-col gap-1.5">
+												<tr
+													key={role}
+													className="align-top transition-colors hover:bg-foreground/[0.02] dark:hover:bg-white/[0.025]"
+												>
+													<td className="py-3.5 pr-4 font-mono text-xs font-semibold text-foreground">{role}</td>
+													<td className="px-3 py-3">
+														<div className="flex flex-col gap-2">
 															<ModelSelect
 																size="sm"
-																previewSide="right"
-																align="start"
 																options={roleDefaultOptions}
 																value={roleDefaultValue}
-																onChange={(val) => s.handleUpdateRoleDefault(role, val)}
+																onChange={(val, loadout) =>
+																	s.handleUpdateRoleLoadout(role, {
+																		modelId: val,
+																		effort: loadout.effort,
+																		temperature: loadout.temperature,
+																	})
+																}
+																editableLoadout={{ effort: true, temperature: true }}
+																title="По умолчанию"
+																confirmLabel="Закрепить"
 																placeholder={`По файлу: ${agentDefaultLabel}`}
 																emptyOption={{
 																	value: "",
 																	label: `По файлу: ${agentDefaultLabel}`,
 																	description: `agents/${role}.md`,
 																}}
+																effort={roleEffort}
+																temperature={roleTemp}
+																roleTag={role.toUpperCase()}
 																ariaLabel={`Модель по умолчанию для ${role}`}
 															/>
 															<Select
@@ -513,24 +630,44 @@ export function SettingsPage() {
 																	))}
 																</SelectContent>
 															</Select>
+															<div className="flex items-center gap-2 pt-0.5">
+																<span className="font-mono text-[10px] text-muted-foreground">Temp</span>
+																<RangeSlider
+																	min={0}
+																	max={1.5}
+																	step={0.1}
+																	value={roleTemp}
+																	aria-label={`Температура по умолчанию для ${role}`}
+																	onValueChange={(next) => s.handleUpdateRoleTemperature(role, next)}
+																	color={EFFORT_UNDERGLOW[roleEffort].hex}
+																/>
+																<span className="w-6 shrink-0 text-right font-mono text-[10px] text-foreground tabular-nums">
+																	{roleTemp.toFixed(1)}
+																</span>
+															</div>
 														</div>
 													</td>
 													{s.settings!.model_presets.map((preset, pIdx) => {
 														const presetModelValue = preset.roles[role] ?? "";
 														const presetModelOptions = ensureModelOption(modelOptions, presetModelValue);
-														const isRightmost = pIdx >= s.settings!.model_presets.length - 1;
 
 														return (
-															<td key={preset.id} className="px-3.5 py-2.5">
-																<div className="flex flex-col gap-1.5">
+															<td key={preset.id} className="px-3 py-3">
+																<div className="flex flex-col gap-2">
 																	<ModelSelect
 																		size="sm"
-																		previewSide={isRightmost ? "left" : "right"}
-																		align={isRightmost ? "end" : "start"}
 																		options={presetModelOptions}
 																		value={presetModelValue}
-																		onChange={(val) => s.handleUpdatePresetRole(pIdx, role, val)}
+																		onChange={(val, loadout) =>
+																			s.handleUpdatePresetLoadout(pIdx, role, { modelId: val, effort: loadout.effort })
+																		}
+																		editableLoadout={{ effort: true }}
+																		title={`Пресет «${preset.label}»`}
+																		confirmLabel="В пресет"
 																		placeholder="—"
+																		effort={preset.efforts?.[role] ?? roleEffort}
+																		temperature={roleTemp}
+																		roleTag={role.toUpperCase()}
 																		ariaLabel={`Модель для ${role} в пресете ${preset.label}`}
 																	/>
 																	<Select
@@ -567,36 +704,36 @@ export function SettingsPage() {
 				)}
 
 				{s.section === "repos" && s.settings && (
-					<BentoCard techCode="REPOS // 04" className="flex flex-col gap-4 p-5">
-						<div className="pr-24">
-							<h2 className="m-0 text-sm font-semibold tracking-tight text-foreground">Локальные фронтенд-репозитории</h2>
+					<BentoCard className="flex flex-col gap-5 p-6">
+						<div>
+							<h2 className="m-0 text-base font-semibold tracking-tight text-foreground">Локальные фронтенд-репозитории</h2>
 							<p className="mt-1 mb-0 text-xs text-muted-foreground">
 								Сохранённые проекты отображаются в выпадающем списке при запуске новой задачи.
 							</p>
 						</div>
 
 						{s.settings.repos.length === 0 ? (
-							<div className="rounded-2xl border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center text-xs text-muted-foreground">
+							<div className="rounded-2xl bg-foreground/[0.03] px-5 py-8 text-center text-xs text-muted-foreground dark:bg-white/[0.035]">
 								Список репозиториев пока пуст.
 							</div>
 						) : (
-							<div className="overflow-x-auto rounded-2xl border border-border/75 bg-background/50 dark:bg-background/30">
+							<div className="overflow-x-auto">
 								<table className="w-full border-collapse text-left text-xs">
 									<thead>
-										<tr className="border-b border-border/75 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-											<th className="px-3.5 py-2.5">Название</th>
-											<th className="px-3.5 py-2.5">Локальный путь</th>
-											<th className="px-3.5 py-2.5">Ветка</th>
-											<th className="px-3.5 py-2.5 text-right" />
+										<tr className="border-b border-border/50 text-[11px] font-medium text-muted-foreground">
+											<th className="py-2.5 pr-4">Название</th>
+											<th className="px-4 py-2.5">Локальный путь</th>
+											<th className="px-4 py-2.5">Ветка</th>
+											<th className="py-2.5 pl-4 text-right" />
 										</tr>
 									</thead>
-									<tbody className="divide-y divide-border/50">
+									<tbody className="divide-y divide-border/35">
 										{s.settings.repos.map((r) => (
-											<tr key={r.id} className="transition-colors hover:bg-accent/40">
-												<td className="px-3.5 py-2.5 font-semibold text-foreground">{r.name}</td>
-												<td className="px-3.5 py-2.5 font-mono text-muted-foreground">{r.path}</td>
-												<td className="px-3.5 py-2.5 font-mono text-foreground">{r.defaultBranch ?? "HEAD"}</td>
-												<td className="px-3.5 py-2.5 text-right">
+											<tr key={r.id} className="transition-colors hover:bg-foreground/[0.025] dark:hover:bg-white/[0.03]">
+												<td className="py-3 pr-4 font-semibold text-foreground">{r.name}</td>
+												<td className="px-4 py-3 font-mono text-muted-foreground">{r.path}</td>
+												<td className="px-4 py-3 font-mono text-foreground">{r.defaultBranch ?? "HEAD"}</td>
+												<td className="py-3 pl-4 text-right">
 													<Button
 														variant="destructive"
 														size="icon-sm"
@@ -613,20 +750,25 @@ export function SettingsPage() {
 							</div>
 						)}
 
-						<div className="flex flex-col gap-2.5">
+						<div className="flex flex-col gap-3 border-t border-border/40 pt-4">
 							<div className="flex flex-wrap items-center gap-2">
-								<Button variant="glass" size="sm" disabled={s.pickingRepoDir} onClick={() => void s.handlePickRepoDirectory()}>
+								<Button
+									variant="secondary"
+									size="sm"
+									disabled={s.pickingRepoDir}
+									onClick={() => void s.handlePickRepoDirectory()}
+								>
 									<FolderOpen className="size-3.5" />
 									{s.pickingRepoDir ? "Выбор папки..." : "Выбрать папку (Finder)"}
 								</Button>
-								<Button variant="glass" size="sm" onClick={() => s.setShowRepoDirBrowser(true)}>
+								<Button variant="secondary" size="sm" onClick={() => s.setShowRepoDirBrowser(true)}>
 									<FolderSearch className="size-3.5" />
 									Обзор папок
 								</Button>
 								<span className="text-[11px] text-muted-foreground">Название и путь подставятся автоматически</span>
 							</div>
 
-							<div className="grid grid-cols-1 items-center gap-2 md:grid-cols-[1fr_2fr_130px_auto]">
+							<div className="grid grid-cols-1 items-center gap-2.5 md:grid-cols-[1fr_2fr_130px_auto]">
 								<Input
 									placeholder="Название (напр. Web App)"
 									value={s.newRepo.name}
@@ -644,7 +786,7 @@ export function SettingsPage() {
 									value={s.newRepo.defaultBranch}
 									onChange={(e) => s.setNewRepo({ ...s.newRepo, defaultBranch: e.target.value })}
 								/>
-								<Button variant="default" size="sm" disabled={s.saving} onClick={() => void s.handleAddRepo()}>
+								<Button variant="default" size="md" disabled={s.saving} onClick={() => void s.handleAddRepo()}>
 									<Plus className="size-3.5" />
 									Добавить
 								</Button>
@@ -654,9 +796,9 @@ export function SettingsPage() {
 				)}
 
 				{s.section === "limits" && s.settings && (
-					<BentoCard techCode="LIMITS // 05" className="flex max-w-3xl flex-col gap-4 p-5">
-						<div className="pr-24">
-							<h2 className="m-0 text-sm font-semibold tracking-tight text-foreground">
+					<BentoCard className="flex max-w-3xl flex-col gap-6 p-6">
+						<div>
+							<h2 className="m-0 text-base font-semibold tracking-tight text-foreground">
 								Лимиты выполнения по умолчанию и TTL очистки
 							</h2>
 							<p className="mt-1 mb-0 text-xs text-muted-foreground">
@@ -664,10 +806,10 @@ export function SettingsPage() {
 							</p>
 						</div>
 
-						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
+						<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
 								<div className="flex items-center justify-between gap-2">
-									<label className="text-xs font-semibold text-foreground" htmlFor="lim-steps">
+									<label className="text-xs font-medium text-foreground" htmlFor="lim-steps">
 										Макс. шагов агента (<code className="font-mono text-[11px] text-muted-foreground">maxSteps</code>)
 									</label>
 									<label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium whitespace-nowrap text-cyan-700 dark:text-[var(--model-accent)]">
@@ -692,9 +834,9 @@ export function SettingsPage() {
 								/>
 							</div>
 
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
 								<div className="flex items-center justify-between gap-2">
-									<label className="text-xs font-semibold text-foreground" htmlFor="lim-tokens">
+									<label className="text-xs font-medium text-foreground" htmlFor="lim-tokens">
 										Макс. токенов ответа (<code className="font-mono text-[11px] text-muted-foreground">maxOutputTokens</code>)
 									</label>
 									<label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium whitespace-nowrap text-cyan-700 dark:text-[var(--model-accent)]">
@@ -711,7 +853,7 @@ export function SettingsPage() {
 									id="lim-tokens"
 									type="number"
 									min={256}
-									step={1024}
+									step={1}
 									disabled={s.settings.limits.maxOutputTokens === null}
 									className="font-mono text-xs tabular-nums"
 									value={s.settings.limits.maxOutputTokens ?? ""}
@@ -720,9 +862,9 @@ export function SettingsPage() {
 								/>
 							</div>
 
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
 								<div className="flex items-center justify-between gap-2">
-									<label className="text-xs font-semibold text-foreground" htmlFor="lim-budget">
+									<label className="text-xs font-medium text-foreground" htmlFor="lim-budget">
 										Бюджет на задачу, $ (<code className="font-mono text-[11px] text-muted-foreground">maxBudgetUsd</code>)
 									</label>
 									<label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium whitespace-nowrap text-cyan-700 dark:text-[var(--model-accent)]">
@@ -739,7 +881,7 @@ export function SettingsPage() {
 									id="lim-budget"
 									type="number"
 									min={0.05}
-									step={0.5}
+									step={0.05}
 									disabled={s.settings.limits.maxBudgetUsd === null}
 									className="font-mono text-xs tabular-nums"
 									value={s.settings.limits.maxBudgetUsd ?? ""}
@@ -748,8 +890,8 @@ export function SettingsPage() {
 								/>
 							</div>
 
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
-								<label className="text-xs font-semibold text-foreground" htmlFor="lim-gate">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
+								<label className="text-xs font-medium text-foreground" htmlFor="lim-gate">
 									Попыток Quality Gate (<code className="font-mono text-[11px] text-muted-foreground">maxGateRetries</code>)
 								</label>
 								<Input
@@ -762,8 +904,8 @@ export function SettingsPage() {
 								/>
 							</div>
 
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
-								<label className="text-xs font-semibold text-foreground" htmlFor="lim-review">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
+								<label className="text-xs font-medium text-foreground" htmlFor="lim-review">
 									Кругов ревью (<code className="font-mono text-[11px] text-muted-foreground">maxReviewRounds</code>)
 								</label>
 								<Input
@@ -776,8 +918,8 @@ export function SettingsPage() {
 								/>
 							</div>
 
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
-								<label className="text-xs font-semibold text-foreground" htmlFor="lim-conc">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
+								<label className="text-xs font-medium text-foreground" htmlFor="lim-conc">
 									Семафор гейтов (<code className="font-mono text-[11px] text-muted-foreground">maxConcurrentGates</code>)
 								</label>
 								<Input
@@ -790,8 +932,8 @@ export function SettingsPage() {
 								/>
 							</div>
 
-							<div className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-background/55 p-3.5 dark:bg-background/35">
-								<label className="text-xs font-semibold text-foreground" htmlFor="lim-ttl">
+							<div className="flex flex-col gap-2 rounded-2xl bg-foreground/[0.03] p-4 dark:bg-white/[0.035]">
+								<label className="text-xs font-medium text-foreground" htmlFor="lim-ttl">
 									TTL очистки <code className="font-mono text-[11px] text-muted-foreground">.runs/</code> в днях (
 									<code className="font-mono text-[11px] text-muted-foreground">traceTtlDays</code>)
 								</label>
@@ -821,11 +963,9 @@ export function SettingsPage() {
 				)}
 
 				{s.section === "instructions" && s.instructions && (
-					<div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-						<BentoCard techCode="FILES // 06" className="flex flex-col gap-3 p-4">
-							<div className="pr-16 font-pixel text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-								Агенты (agents/*.md)
-							</div>
+					<div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
+						<BentoCard className="flex flex-col gap-3.5 p-5">
+							<div className="text-xs font-semibold text-muted-foreground">Агенты (agents/*.md)</div>
 							<div className="flex flex-col gap-1">
 								{s.instructions.agents.map((a) => {
 									const active = s.docType === "agents" && s.docId === a.id;
@@ -834,7 +974,7 @@ export function SettingsPage() {
 											key={a.id}
 											variant={active ? "default" : "ghost"}
 											size="sm"
-											className="w-full justify-start font-mono text-xs"
+											className="w-full justify-start rounded-xl font-mono text-xs"
 											onClick={() => void s.loadInstructionDoc("agents", a.id)}
 										>
 											{a.id}.md
@@ -843,9 +983,7 @@ export function SettingsPage() {
 								})}
 							</div>
 
-							<div className="mt-2 font-pixel text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-								Скиллы (skills/*.md)
-							</div>
+							<div className="mt-2 text-xs font-semibold text-muted-foreground">Скиллы (skills/*.md)</div>
 							<div className="flex flex-col gap-1">
 								{s.instructions.skills.map((sk) => {
 									const active = s.docType === "skills" && s.docId === sk.id;
@@ -854,7 +992,7 @@ export function SettingsPage() {
 											key={sk.id}
 											variant={active ? "default" : "ghost"}
 											size="sm"
-											className="w-full justify-start font-mono text-xs"
+											className="w-full justify-start rounded-xl font-mono text-xs"
 											onClick={() => void s.loadInstructionDoc("skills", sk.id)}
 										>
 											{sk.id}.md
@@ -870,14 +1008,14 @@ export function SettingsPage() {
 									value={s.newSkillId}
 									onChange={(e) => s.setNewSkillId(e.target.value)}
 								/>
-								<Button variant="glass" size="icon-sm" title="Создать новый скилл" onClick={s.handleCreateNewSkill}>
+								<Button variant="secondary" size="icon-sm" title="Создать новый скилл" onClick={s.handleCreateNewSkill}>
 									<Plus className="size-3.5" />
 								</Button>
 							</div>
 						</BentoCard>
 
-						<BentoCard techCode="EDITOR // 07" className="flex flex-col gap-3 p-5">
-							<div className="flex flex-wrap items-center justify-between gap-2 pr-24">
+						<BentoCard className="flex flex-col gap-4 p-6">
+							<div className="flex flex-wrap items-center justify-between gap-2">
 								<strong className="font-mono text-sm font-semibold text-foreground">
 									{s.docId ? `${s.docType}/${s.docId}.md` : "Выберите файл слева"}
 								</strong>
@@ -893,7 +1031,7 @@ export function SettingsPage() {
 							</div>
 
 							<Textarea
-								className="min-h-[440px] font-mono text-xs leading-relaxed"
+								className="min-h-[460px] font-mono text-xs leading-relaxed"
 								value={s.docRaw}
 								onChange={(e) => s.setDocRaw(e.target.value)}
 								placeholder="YAML frontmatter + Markdown..."

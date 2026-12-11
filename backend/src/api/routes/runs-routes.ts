@@ -53,6 +53,7 @@ export function createRunsRoutes(deps: {
       run,
       stageRuns: deps.store.listStageRuns(id),
       artifacts: deps.runManager.getRunArtifacts(id),
+      stageState: deps.runManager.getRunStageState(run),
       active: deps.runManager.isActive(id),
     });
   });
@@ -67,9 +68,11 @@ export function createRunsRoutes(deps: {
       prompt: body.prompt,
       repoPath: body.repoPath,
       baseBranch: body.baseBranch,
+      stageApprovalMode: body.stageApprovalMode,
       presetId: body.presetId,
       modelOverrides: body.modelOverrides,
       effortOverrides: body.effortOverrides,
+      temperatureOverrides: body.temperatureOverrides,
       limitsOverride: body.limitsOverride,
       extraPinnedSkills: body.extraPinnedSkills,
       startFromStage: body.startFromStage,

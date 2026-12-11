@@ -2,8 +2,6 @@
 
 Проект разделён на две полностью независимые части — **`backend/`** (сервер на Bun + Hono + SQLite) и **`frontend/`** (React 19 + Vite + Tailwind CSS v4 SPA) — со строгим однонаправленным графом зависимостей, **0 циклических импортов** и **100% `kebab-case`** именованием файлов.
 
-> **Интерактивные анимированные схемы** также доступны прямо в веб-интерфейсе на вкладке **«Архитектура»** (`frontend/src/pages/architecture/architecture-page.tsx`).
-
 ---
 
 ## 1. Канонические точки входа и верхнеуровневая структура
@@ -53,11 +51,10 @@ ai-orchestrator/
 │       │   ├── hooks/
 │       │   │   └── use-orchestrator-app.ts
 │       │   └── styles/
-│       │       └── global.css            # Tailwind CSS v4, Light/Dark токены, bg-dot-matrix, surface-glass
+│       │       └── global.css            # Tailwind CSS v4, Light/Dark токены, bg-studio, surface-glass
 │       ├── pages/                        # Страницы: логика в use-*.ts, рендер в *-page.tsx
 │       │   ├── workspace/                # use-workspace-run.ts + workspace-page.tsx
 │       │   ├── analytics/                # use-analytics.ts + analytics-page.tsx (адаптивные Recharts)
-│       │   ├── architecture/             # architecture-page.tsx (интерактивные схемы)
 │       │   ├── settings/                 # use-settings-state.ts + settings-page.tsx
 │       │   └── ui-kit/                   # ui-kit-page.tsx (dev-only витрина компонентов, не попадает в prod)
 │       ├── widgets/                      # Крупные самодостаточные UI-блоки
@@ -65,8 +62,7 @@ ai-orchestrator/
 │       │   ├── stage-stepper/            # Шаги пайплайна, оценка «Готово», смена модели через ModelSelect
 │       │   ├── live-stream/              # stream-grouper.ts + live-stream.tsx
 │       │   ├── artifact-viewer/          # Просмотр артефактов, diff и review-замечаний
-│       │   ├── launch-task/              # use-launch-task-form.ts + launch-task-modal.tsx (ModelSelect по ролям)
-│       │   └── architecture-diagram/     # architecture-data.ts + architecture-diagram.tsx (Light/Dark SVG)
+│       │   └── launch-task/              # use-launch-task-form.ts + launch-task-modal.tsx (отряд агентов + выбор персонажа)
 │       ├── features/                     # Переиспользуемые пользовательские сценарии
 │       │   ├── directory-picker/         # use-directory-browser.ts + directory-picker-modal.tsx
 │       │   └── hitl-approval/            # hitl-approval-panel.tsx
@@ -96,8 +92,8 @@ flowchart TB
     direction TB
     FE_MAIN["main.tsx (Entrypoint, Fonts, ThemeProvider)"]
     FE_APP["app/ (app.tsx, use-orchestrator-app.ts, global.css)"]
-    FE_PAGES["pages/ (workspace, analytics, architecture, settings, dev ui-kit)"]
-    FE_WIDGETS["widgets/ (sidebar, stage-stepper, live-stream, artifact-viewer, launch-task, architecture-diagram)"]
+    FE_PAGES["pages/ (workspace, analytics, settings, dev ui-kit)"]
+    FE_WIDGETS["widgets/ (sidebar, stage-stepper, live-stream, artifact-viewer, launch-task)"]
     FE_FEATURES["features/ (directory-picker, hitl-approval)"]
     FE_SHARED["shared/ (api/http-client, hooks/*-stream, lib/{theme,model-options,formatters}, ui/{BentoCard,ModelSelect,...})"]
     FE_MAIN --> FE_APP --> FE_PAGES --> FE_WIDGETS --> FE_FEATURES --> FE_SHARED
@@ -189,10 +185,10 @@ flowchart LR
 
 - **Стек UI:** Tailwind CSS v4 (`@tailwindcss/vite`, `tw-animate-css`), Radix UI примитивы (`Popover`, `Select`, `Tabs`, `Slot`), `cmdk`, `class-variance-authority`, `lucide-react`.
 - **Темы (Light & Dark):**
-  - Светлая тема (**Showroom Light**) и тёмная тема (**Obsidian Cyber-Atelier**) заданы семантическими CSS-переменными в `frontend/src/app/styles/global.css` (`:root` и `.dark`), включая динамические токены `--model-accent*` и утилиты `.bg-dot-matrix`, `.surface-glass`, `.bg-dither-subtle`.
+  - Светлая (**Pearl Studio**) и тёмная (**Graphite Studio**) темы заданы семантическими CSS-переменными в `frontend/src/app/styles/global.css` (`:root` и `.dark`): серый премиальный градиент фона (`.bg-studio`), матовое стекло (`.surface-glass`, `.surface-glass-strong`, `.surface-pill`, `.surface-field`, `.surface-tile`) и динамические токены `--model-accent*`.
   - Контекст темы (`frontend/src/shared/lib/theme.tsx`) поддерживает режимы `light | dark | system` с сохранением в `localStorage` и anti-FOUC inline-скриптом в `frontend/index.html`.
-  - Графики Recharts (`analytics-page.tsx`) и интерактивный SVG-холст (`architecture-diagram.tsx`) подписываются на `useTheme().resolvedTheme` и автоматически перестраивают палитру.
-- **Типографика:** локальные бандлы `@fontsource-variable/geist` (`--font-sans`), `@fontsource-variable/geist-mono` (`--font-mono`) и `@fontsource/silkscreen` + `@fontsource-variable/pixelify-sans` (`--font-pixel`).
+  - Графики Recharts (`analytics-page.tsx`) подписываются на `useTheme().resolvedTheme` и автоматически перестраивают палитру.
+- **Типографика:** локальные бандлы `@fontsource-variable/manrope` (`--font-sans`, кириллица), `@fontsource-variable/geist-mono` (`--font-mono`) и `@fontsource/silkscreen` + `@fontsource-variable/pixelify-sans` (`--font-pixel`).
 - **Ключевые кастомные компоненты (`frontend/src/shared/ui/`):**
   - `BentoCard` (`card.tsx`) — стеклянная карточка с опциональными техническими кодами (`techCode`) и угловыми прицелами (`crosshairs`).
   - `ModelSelect` (`model-select.tsx`) — комбинированный селектор на базе `Popover + cmdk` с поиском, клавиатурной навигацией, превью-карточкой персонажа (`previewSide="right" | "left"`), мини-аватарами на `< md` и пиксельными индикаторами [`PixelMeter`](../frontend/src/shared/ui/pixel-meter.tsx). Используется во всех точках выбора моделей (`launch-task-modal.tsx`, `stage-stepper.tsx`, `settings-page.tsx`).

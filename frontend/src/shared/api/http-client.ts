@@ -123,6 +123,11 @@ export const httpClient = {
       method: "POST",
     }),
 
+  loginGoogleAntigravity: () =>
+    apiFetch<{ started: boolean; message: string; authUrl?: string }>("/api/providers/google-antigravity/login", {
+      method: "POST",
+    }),
+
   getInstructions: (repoPath?: string) => {
     const qs = repoPath ? `?repoPath=${encodeURIComponent(repoPath)}` : "";
     return apiFetch<InstructionsListResponse>(`/api/instructions${qs}`);

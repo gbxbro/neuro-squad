@@ -21,6 +21,7 @@ export const runs = sqliteTable("runs", {
   worktreePath: text("worktree_path"),
   status: text("status").notNull(),
   currentStage: text("current_stage"),
+  stageApprovalMode: text("stage_approval_mode"),
   outcomeRating: text("outcome_rating"),
   totalMs: integer("total_ms").notNull().default(0),
   totalCostUsd: real("total_cost_usd").notNull().default(0),
@@ -63,6 +64,17 @@ export interface DbConnection {
   close: () => void;
 }
 
+function migrateRunsTable(sqlite: Database): void {
+  try {
+    const cols = sqlite.query<{ name: string }, []>("PRAGMA table_info(runs)").all();
+    if (cols.length > 0 && !cols.some((c) => c.name === "stage_approval_mode")) {
+      sqlite.exec("ALTER TABLE runs ADD COLUMN stage_approval_mode TEXT;");
+    }
+  } catch {
+    // Table may not exist yet before ensureSchema / drizzle-kit push
+  }
+}
+
 export function openDatabase(dbPath: string = DEFAULT_DB_PATH): DbConnection {
   if (dbPath !== ":memory:") {
     mkdirSync(dirname(dbPath), { recursive: true });
@@ -72,6 +84,8 @@ export function openDatabase(dbPath: string = DEFAULT_DB_PATH): DbConnection {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
+
+  migrateRunsTable(sqlite);
 
   const db = drizzle(sqlite, { schema });
 
@@ -98,6 +112,7 @@ export function ensureSchema(sqlite: Database): void {
       worktree_path TEXT,
       status TEXT NOT NULL,
       current_stage TEXT,
+      stage_approval_mode TEXT,
       outcome_rating TEXT,
       total_ms INTEGER NOT NULL DEFAULT 0,
       total_cost_usd REAL NOT NULL DEFAULT 0,
@@ -126,5 +141,6 @@ export function ensureSchema(sqlite: Database): void {
       updated_at INTEGER NOT NULL
     );
   `);
-}
 
+  migrateRunsTable(sqlite);
+}

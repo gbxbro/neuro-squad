@@ -16,6 +16,17 @@ export {
   type ModelCheckResult,
   type ProviderErrorCategory,
 } from "./error-classifier";
+export {
+  ANTIGRAVITY_SUPPORTED_MODELS,
+  findAntigravityAcpBinary,
+  getGoogleAntigravityAuthStatus,
+  isGoogleAntigravityLoginInProgress,
+  probeGoogleAntigravityModel,
+  runGoogleAntigravityAgent,
+  startGoogleAntigravityOAuthLogin,
+  type AntigravityBinaryInfo,
+  type GoogleAntigravityAuthStatus,
+} from "./google-antigravity-oauth";
 export { createLlmRunner, VercelLlmRunner, type VercelLlmRunnerOptions } from "./llm-runner";
 export {
   calculateCost,
@@ -34,9 +45,4 @@ export {
   startOpenAiCodexOAuthLogin,
   type OpenAiCodexAuthStatus,
 } from "./openai-codex-oauth";
-export {
-  buildProviderOptions,
-  createLanguageModel,
-  getProviderStatuses,
-  maskSecret,
-} from "./provider-registry";
+export { buildProviderOptions, createLanguageModel, getProviderStatuses, maskSecret } from "./provider-registry";

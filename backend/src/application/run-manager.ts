@@ -1,10 +1,13 @@
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_RUNS_ROOT } from "../config/paths";
 import { getModeConfig } from "../domain/modes";
 import { readTrace } from "./event-bus";
 import {
+  formatPlanAsMarkdown,
+  getNextExecutableStage,
   PipelineEngine,
+  type PersistedStageState,
   type PipelineDeps,
   type PipelineResult,
   type RunPipelineOptions,
@@ -22,10 +25,13 @@ import {
   type Review,
   type RoleEffortMap,
   type RoleModelMap,
+  type RoleTemperatureMap,
   type RunLimitsOverride,
   type RunRecord,
   type RunStore,
   type RunStreamEvent,
+  type StageApprovalMode,
+  type StageName,
   type SummaryEvent,
   type Workspace,
 } from "../domain/types";
@@ -49,6 +55,7 @@ export interface ActiveRunHandle {
 
 export interface ApproveRunInput {
   action?: "approve" | "revise";
+  stage?: StageName;
   plan?: Plan;
   feedback?: string;
   answers?: Record<string, string>;
@@ -57,9 +64,11 @@ export interface ApproveRunInput {
 export interface HandoffRunInput {
   taskKey?: string;
   prompt?: string;
+  stageApprovalMode?: StageApprovalMode;
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
   effortOverrides?: RoleEffortMap;
+  temperatureOverrides?: RoleTemperatureMap;
   limitsOverride?: RunLimitsOverride;
   extraPinnedSkills?: string[];
 }
@@ -68,6 +77,7 @@ export interface RetryRunInput {
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
   effortOverrides?: RoleEffortMap;
+  temperatureOverrides?: RoleTemperatureMap;
   limitsOverride?: RunLimitsOverride;
 }
 
@@ -86,11 +96,19 @@ export interface RunArtifactsPayload {
   diff: string | null;
 }
 
+export interface RunStageStatePayload {
+  pausedStage: StageName | null;
+  nextStage: StageName | null;
+  approvedStages: StageName[];
+}
+
 interface StoredLaunchPrefs {
   baseBranch?: string;
+  stageApprovalMode?: StageApprovalMode;
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
   effortOverrides?: RoleEffortMap;
+  temperatureOverrides?: RoleTemperatureMap;
   limitsOverride?: RunLimitsOverride;
   extraPinnedSkills?: string[];
 }
@@ -136,6 +154,12 @@ export class RunManager {
     }
   }
 
+  private writeTextArtifact(runId: string, filename: string, content: string): void {
+    const runDir = join(this.runsRoot, runId);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, filename), content, "utf8");
+  }
+
   private readJsonArtifact<T>(
     runId: string,
     filename: string,
@@ -149,6 +173,39 @@ export class RunManager {
     } catch {
       return null;
     }
+  }
+
+  private readStageState(runId: string): PersistedStageState | null {
+    const raw = this.readTextArtifact(runId, "stage-state.json");
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<PersistedStageState>;
+      return {
+        stageApprovalMode: parsed.stageApprovalMode,
+        approvedStages: Array.isArray(parsed.approvedStages) ? (parsed.approvedStages as StageName[]) : [],
+        pausedStage: parsed.pausedStage ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeStageState(runId: string, state: PersistedStageState): void {
+    this.writeTextArtifact(runId, "stage-state.json", JSON.stringify(state, null, 2));
+  }
+
+  getRunStageState(run: RunRecord): RunStageStatePayload {
+    const persisted = this.readStageState(run.id);
+    const pausedStage: StageName | null =
+      run.status === "waiting_hitl"
+        ? (persisted?.pausedStage ?? (run.currentStage === "hitl" ? "planner" : run.currentStage) ?? "planner")
+        : null;
+    const nextStage = pausedStage ? getNextExecutableStage(run.mode, pausedStage) : null;
+    return {
+      pausedStage,
+      nextStage,
+      approvedStages: persisted?.approvedStages ?? [],
+    };
   }
 
   private launchBackground(run: RunRecord, options: RunPipelineOptions): RunRecord {
@@ -203,13 +260,16 @@ export class RunManager {
       repoPath: options.repoPath,
       status: "running",
       currentStage: options.startFromStage ?? modeConfig.stages[0] ?? null,
+      stageApprovalMode: options.stageApprovalMode ?? null,
     });
 
     this.launchPrefs.set(run.id, {
       baseBranch: options.baseBranch,
+      stageApprovalMode: options.stageApprovalMode,
       presetId: options.presetId,
       modelOverrides: options.modelOverrides,
       effortOverrides: options.effortOverrides,
+      temperatureOverrides: options.temperatureOverrides,
       limitsOverride: options.limitsOverride,
       extraPinnedSkills: options.extraPinnedSkills,
     });
@@ -305,8 +365,9 @@ export class RunManager {
   }
 
   /**
-   * Resumes a run paused at HITL: either approves the (optionally edited) plan.json
-   * to proceed to coding, or sends feedback/clarification answers back to Planner.
+   * Resumes a run paused at HITL / manual stage review:
+   * - `revise` (or non-empty `feedback`/`answers`): records user_message on that stage and re-runs ONLY that stage.
+   * - `approve`: approves the paused stage and hands off to the next stage (or finalizes `ready` if final stage).
    */
   approveRun(runId: string, input: ApproveRunInput = {}): RunRecord {
     const run = this.store.getRun(runId);
@@ -319,6 +380,20 @@ export class RunManager {
     if (run.status !== "waiting_hitl") {
       throw new RunManagerError(409, `Run ${runId} is in status "${run.status}", expected "waiting_hitl"`);
     }
+
+    const prefs = this.launchPrefs.get(runId) ?? {};
+    const persistedState = this.readStageState(runId);
+    const effectiveApprovalMode: StageApprovalMode | undefined =
+      run.stageApprovalMode ?? prefs.stageApprovalMode ?? persistedState?.stageApprovalMode;
+    const isManual = effectiveApprovalMode === "manual";
+
+    const rawPausedStage: StageName =
+      input.stage ??
+      persistedState?.pausedStage ??
+      (run.currentStage === "hitl" ? "planner" : run.currentStage) ??
+      "planner";
+    const pausedStage: StageName =
+      rawPausedStage === "hitl" ? "planner" : rawPausedStage === "gate" ? "coder" : rawPausedStage;
 
     const existingPlan = this.readJsonArtifact(runId, "plan.json", (raw) => PlanSchema.safeParse(raw));
     const candidatePlan = input.plan ? PlanSchema.parse(input.plan) : existingPlan;
@@ -337,7 +412,7 @@ export class RunManager {
     const combinedFeedback = feedbackParts.join("\n\n");
     const isRevision = input.action === "revise" || combinedFeedback.length > 0;
 
-    if (!isRevision) {
+    if (!isRevision && pausedStage === "planner") {
       if (!candidatePlan) {
         throw new RunManagerError(400, "No plan.json available to approve");
       }
@@ -347,12 +422,105 @@ export class RunManager {
           'Cannot approve a plan with status "needs_clarification". Provide answers/feedback or a ready plan.',
         );
       }
+      // Persist any user-edited plan immediately
+      if (input.plan) {
+        this.writeTextArtifact(runId, "plan.json", JSON.stringify(candidatePlan, null, 2));
+        this.writeTextArtifact(runId, "design.md", formatPlanAsMarkdown(candidatePlan));
+      }
     }
 
-    const prefs = this.launchPrefs.get(runId) ?? {};
+    if (isRevision) {
+      const userText = combinedFeedback || "Пожалуйста, доработай результат этого этапа.";
+      this.eventBus.emitRunEvent({
+        type: "user_message",
+        runId,
+        stage: pausedStage,
+        text: userText,
+        ts: new Date().toISOString(),
+      });
+
+      const updated = this.store.updateRun(runId, {
+        status: "running",
+        currentStage: pausedStage,
+      })!;
+
+      return this.launchBackground(updated, {
+        runId,
+        taskKey: run.taskKey,
+        mode: run.mode,
+        prompt: run.prompt,
+        repoPath: run.repoPath,
+        ...prefs,
+        stageApprovalMode: effectiveApprovalMode,
+        approvedPlan: pausedStage === "planner" ? (candidatePlan ?? undefined) : undefined,
+        hitlFeedback: pausedStage === "planner" ? userText : undefined,
+        reviseStage: pausedStage,
+        stageFeedback: userText,
+        approvedStages: persistedState?.approvedStages,
+      });
+    }
+
+    // Approval path
+    if (isManual) {
+      const approvedSet = new Set<StageName>(persistedState?.approvedStages ?? []);
+      approvedSet.add(pausedStage);
+      const nextStage = getNextExecutableStage(run.mode, pausedStage);
+
+      this.writeStageState(runId, {
+        stageApprovalMode: "manual",
+        approvedStages: Array.from(approvedSet),
+        pausedStage: null,
+      });
+
+      if (!nextStage) {
+        const now = Date.now();
+        const updated = this.store.updateRun(runId, {
+          status: "ready",
+          currentStage: null,
+          totalMs: Math.max(run.totalMs, now - run.startedAt),
+          finishedAt: now,
+        })!;
+
+        this.eventBus.emitSummary({
+          runId,
+          status: "ready",
+          currentStage: null,
+          activeTool: null,
+          elapsedMs: updated.totalMs,
+          updatedAt: new Date(now).toISOString(),
+        });
+        this.eventBus.emitRunEvent({
+          type: "run_status",
+          runId,
+          status: "ready",
+          message: "Все этапы утверждены пользователем",
+          ts: new Date(now).toISOString(),
+        });
+        return updated;
+      }
+
+      const updated = this.store.updateRun(runId, {
+        status: "running",
+        currentStage: nextStage,
+      })!;
+
+      return this.launchBackground(updated, {
+        runId,
+        taskKey: run.taskKey,
+        mode: run.mode,
+        prompt: run.prompt,
+        repoPath: run.repoPath,
+        ...prefs,
+        stageApprovalMode: "manual",
+        approvedPlan: candidatePlan ?? undefined,
+        approvedStages: Array.from(approvedSet),
+      });
+    }
+
+    // Legacy non-manual feature HITL approval -> proceed straight to coder
     const updated = this.store.updateRun(runId, {
       status: "running",
-      currentStage: isRevision ? "planner" : "coder",
+      currentStage: "coder",
     })!;
 
     return this.launchBackground(updated, {
@@ -362,8 +530,8 @@ export class RunManager {
       prompt: run.prompt,
       repoPath: run.repoPath,
       ...prefs,
+      stageApprovalMode: effectiveApprovalMode,
       approvedPlan: candidatePlan ?? undefined,
-      hitlFeedback: isRevision ? combinedFeedback || "Please revise the plan." : undefined,
     });
   }
 
@@ -381,7 +549,10 @@ export class RunManager {
       throw new RunManagerError(409, `Run ${runId} is already executing`);
     }
     if (run.status !== "failed" && run.status !== "stopped") {
-      throw new RunManagerError(409, `Run ${runId} is in status "${run.status}", only failed or stopped runs can be retried`);
+      throw new RunManagerError(
+        409,
+        `Run ${runId} is in status "${run.status}", only failed or stopped runs can be retried`,
+      );
     }
 
     const prevPrefs = this.launchPrefs.get(runId) ?? {};
@@ -393,6 +564,10 @@ export class RunManager {
       prevPrefs.effortOverrides || input.effortOverrides
         ? { ...(prevPrefs.effortOverrides ?? {}), ...(input.effortOverrides ?? {}) }
         : undefined;
+    const mergedTemperatureOverrides: RoleTemperatureMap | undefined =
+      prevPrefs.temperatureOverrides || input.temperatureOverrides
+        ? { ...(prevPrefs.temperatureOverrides ?? {}), ...(input.temperatureOverrides ?? {}) }
+        : undefined;
     const mergedLimitsOverride: RunLimitsOverride | undefined =
       prevPrefs.limitsOverride || input.limitsOverride
         ? { ...(prevPrefs.limitsOverride ?? {}), ...(input.limitsOverride ?? {}) }
@@ -400,9 +575,11 @@ export class RunManager {
 
     const mergedPrefs: StoredLaunchPrefs = {
       ...prevPrefs,
+      stageApprovalMode: run.stageApprovalMode ?? prevPrefs.stageApprovalMode,
       presetId: input.presetId ?? prevPrefs.presetId,
       modelOverrides: mergedModelOverrides,
       effortOverrides: mergedEffortOverrides,
+      temperatureOverrides: mergedTemperatureOverrides,
       limitsOverride: mergedLimitsOverride,
     };
     this.launchPrefs.set(runId, mergedPrefs);
@@ -410,6 +587,7 @@ export class RunManager {
     const modeConfig = getModeConfig(run.mode);
     const stageRuns = this.store.listStageRuns(runId);
     const lastStage = stageRuns.at(-1)?.stage ?? modeConfig.stages[0] ?? null;
+    const persistedState = this.readStageState(runId);
 
     // If feature mode already passed HITL and had a ready plan, resume from coder instead of re-planning
     let approvedPlan: Plan | undefined;
@@ -437,6 +615,7 @@ export class RunManager {
       repoPath: run.repoPath,
       ...mergedPrefs,
       approvedPlan,
+      approvedStages: persistedState?.approvedStages,
     });
   }
 
@@ -458,6 +637,7 @@ export class RunManager {
     const nextMode = modeConfig.handoff.nextMode;
     const prefs = this.launchPrefs.get(runId) ?? {};
     const taskKey = input.taskKey?.trim() || source.taskKey;
+    const stageApprovalMode = input.stageApprovalMode ?? source.stageApprovalMode ?? prefs.stageApprovalMode;
 
     if (source.mode === "research") {
       const researchMd = this.readTextArtifact(runId, "research.md");
@@ -474,9 +654,11 @@ export class RunManager {
         prompt,
         repoPath: source.repoPath,
         baseBranch: prefs.baseBranch,
+        stageApprovalMode,
         presetId: input.presetId ?? prefs.presetId,
         modelOverrides: input.modelOverrides ?? prefs.modelOverrides,
         effortOverrides: input.effortOverrides ?? prefs.effortOverrides,
+        temperatureOverrides: input.temperatureOverrides ?? prefs.temperatureOverrides,
         limitsOverride: input.limitsOverride ?? prefs.limitsOverride,
         extraPinnedSkills: input.extraPinnedSkills ?? prefs.extraPinnedSkills,
       });
@@ -497,9 +679,11 @@ export class RunManager {
         prompt: input.prompt?.trim() || source.prompt,
         repoPath: source.repoPath,
         baseBranch: prefs.baseBranch,
+        stageApprovalMode,
         presetId: input.presetId ?? prefs.presetId,
         modelOverrides: input.modelOverrides ?? prefs.modelOverrides,
         effortOverrides: input.effortOverrides ?? prefs.effortOverrides,
+        temperatureOverrides: input.temperatureOverrides ?? prefs.temperatureOverrides,
         limitsOverride: input.limitsOverride ?? prefs.limitsOverride,
         extraPinnedSkills: input.extraPinnedSkills ?? prefs.extraPinnedSkills,
         startFromStage: modeConfig.handoff.startFromStage ?? "coder",
@@ -522,9 +706,11 @@ export class RunManager {
       prompt,
       repoPath: source.repoPath,
       baseBranch: prefs.baseBranch,
+      stageApprovalMode,
       presetId: input.presetId ?? prefs.presetId,
       modelOverrides: input.modelOverrides ?? prefs.modelOverrides,
       effortOverrides: input.effortOverrides ?? prefs.effortOverrides,
+      temperatureOverrides: input.temperatureOverrides ?? prefs.temperatureOverrides,
       limitsOverride: input.limitsOverride ?? prefs.limitsOverride,
       extraPinnedSkills: input.extraPinnedSkills ?? prefs.extraPinnedSkills,
     });

@@ -21,6 +21,10 @@ export const ModeIdSchema = z.enum(MODE_IDS);
 export const AgentRoleSchema = z.enum(AGENT_ROLES);
 export const StageNameSchema = z.enum(STAGE_NAMES);
 
+export const STAGE_APPROVAL_MODES = ["auto", "manual"] as const;
+export const StageApprovalModeSchema = z.enum(STAGE_APPROVAL_MODES);
+export type StageApprovalMode = z.infer<typeof StageApprovalModeSchema>;
+
 export const RUN_STATUSES = ["running", "waiting_hitl", "ready", "done", "failed", "stopped"] as const;
 export const RunStatusSchema = z.enum(RUN_STATUSES);
 export type RunStatus = z.infer<typeof RunStatusSchema>;
@@ -29,7 +33,15 @@ export const OUTCOME_RATINGS = ["accepted_as_is", "edited", "rejected"] as const
 export const OutcomeRatingSchema = z.enum(OUTCOME_RATINGS);
 export type OutcomeRating = z.infer<typeof OutcomeRatingSchema>;
 
-export const PROVIDER_IDS = ["claude-code", "openai-codex", "anthropic", "openai", "google", "openai-compatible"] as const;
+export const PROVIDER_IDS = [
+  "claude-code",
+  "openai-codex",
+  "google-antigravity",
+  "anthropic",
+  "openai",
+  "google",
+  "openai-compatible",
+] as const;
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
@@ -46,6 +58,7 @@ export const SETTING_KEYS = [
   "model_presets",
   "role_defaults",
   "role_efforts",
+  "role_temperatures",
   "repos",
   "limits",
 ] as const;
@@ -119,6 +132,42 @@ export const PlanNeedsClarificationSchema = z.object({
 export const PlanSchema = z.discriminatedUnion("status", [PlanReadySchema, PlanNeedsClarificationSchema]);
 export type Plan = z.infer<typeof PlanSchema>;
 
+/**
+ * Flat top-level object schema for LLM structured outputs (`response_format`).
+ * OpenAI / Codex Responses API requires the root JSON Schema to have `type: "object"`
+ * rather than a top-level `oneOf`/`anyOf` emitted by `z.discriminatedUnion`.
+ * Always narrow the result back to the strict discriminated union via `PlanSchema.parse(...)`.
+ */
+export const PlanLlmOutputSchema = z.object({
+  status: z
+    .enum(["ready", "needs_clarification"])
+    .describe(
+      "Use 'ready' when requirements are clear enough to implement, or 'needs_clarification' when critical ambiguities must be answered first.",
+    ),
+  summary: z.string().min(1).describe("Concise summary of the plan or the ambiguities requiring clarification."),
+  steps: z
+    .array(PlanStepSchema)
+    .optional()
+    .describe("Required (non-empty) when status is 'ready'. Omit when status is 'needs_clarification'."),
+  docsToRead: z
+    .array(z.string())
+    .optional()
+    .describe("Relevant documentation files to read before coding (used when status is 'ready')."),
+  testCases: z
+    .array(z.string())
+    .optional()
+    .describe("Concrete happy-path and edge-case test cases (used when status is 'ready')."),
+  risks: z
+    .array(z.string())
+    .optional()
+    .describe("Key risks to watch during implementation (used when status is 'ready')."),
+  questions: z
+    .array(ClarificationQuestionSchema)
+    .optional()
+    .describe("Required (non-empty) when status is 'needs_clarification'. Omit when status is 'ready'."),
+});
+export type PlanLlmOutput = z.infer<typeof PlanLlmOutputSchema>;
+
 export const ReviewIssueSchema = z.object({
   severity: z.enum(["blocker", "major", "minor", "nit"]),
   file: z.string().optional(),
@@ -185,6 +234,10 @@ export type RoleModelMap = Partial<Record<AgentRole, string>>;
 
 export const RoleEffortMapSchema = z.partialRecord(AgentRoleSchema, ReasoningEffortSchema);
 export type RoleEffortMap = Partial<Record<AgentRole, ReasoningEffort>>;
+
+export const TemperatureSchema = z.number().min(0).max(2);
+export const RoleTemperatureMapSchema = z.partialRecord(AgentRoleSchema, TemperatureSchema);
+export type RoleTemperatureMap = Partial<Record<AgentRole, number>>;
 
 export const ModelPresetSchema = z.object({
   id: PresetNameSchema,
@@ -257,6 +310,7 @@ export const RunStreamEventSchema = z.discriminatedUnion("type", [
     attempt: z.number().int().positive(),
     modelId: z.string().optional(),
     effort: ReasoningEffortSchema.optional(),
+    temperature: z.number().optional(),
     ts: z.string().min(1),
   }),
   z.object({
@@ -291,6 +345,13 @@ export const RunStreamEventSchema = z.discriminatedUnion("type", [
     ts: z.string().min(1),
   }),
   z.object({
+    type: z.literal("user_message"),
+    runId: z.string().min(1),
+    stage: StageNameSchema,
+    text: z.string().min(1),
+    ts: z.string().min(1),
+  }),
+  z.object({
     type: z.literal("tool_call"),
     runId: z.string().min(1),
     stage: StageNameSchema,
@@ -320,7 +381,10 @@ export const RunStreamEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("hitl_waiting"),
     runId: z.string().min(1),
-    plan: PlanSchema,
+    stage: StageNameSchema.optional(),
+    nextStage: StageNameSchema.nullable().optional(),
+    plan: PlanSchema.optional(),
+    message: z.string().optional(),
     ts: z.string().min(1),
   }),
   z.object({
@@ -354,6 +418,7 @@ export interface RunRecord {
   worktreePath: string | null;
   status: RunStatus;
   currentStage: StageName | null;
+  stageApprovalMode: StageApprovalMode | null;
   outcomeRating: OutcomeRating | null;
   totalMs: number;
   totalCostUsd: number;
@@ -386,6 +451,7 @@ export interface CreateRunInput {
   worktreePath?: string | null;
   status?: RunStatus;
   currentStage?: StageName | null;
+  stageApprovalMode?: StageApprovalMode | null;
   startedAt?: number;
 }
 
@@ -394,6 +460,7 @@ export interface UpdateRunInput {
   worktreePath?: string | null;
   status?: RunStatus;
   currentStage?: StageName | null;
+  stageApprovalMode?: StageApprovalMode | null;
   outcomeRating?: OutcomeRating | null;
   totalMs?: number;
   totalCostUsd?: number;
@@ -521,6 +588,7 @@ export interface RunAgentOptions<TOutput = string> {
   role: AgentRole;
   modelId: string;
   reasoningEffort?: ReasoningEffort;
+  temperature?: number;
   cwd?: string;
   access?: AgentAccess;
   system: string;

@@ -22,16 +22,18 @@ export type {
   Review,
   RoleEffortMap,
   RoleModelMap,
+  RoleTemperatureMap,
   RunLimitsOverride,
   RunRecord,
   RunStatus,
   RunStreamEvent,
+  StageApprovalMode,
   StageRunRecord,
   SummaryEvent,
 } from "../../../../backend/src/domain/types";
 export type { ModelCheckResult } from "../../../../backend/src/modules/llm/error-classifier";
 
-import type { ModeId } from "../../../../backend/src/domain/modes";
+import type { ModeId, StageName } from "../../../../backend/src/domain/modes";
 import type {
   LimitsConfig,
   ModelCatalogEntry,
@@ -44,8 +46,10 @@ import type {
   Review,
   RoleEffortMap,
   RoleModelMap,
+  RoleTemperatureMap,
   RunLimitsOverride,
   RunRecord,
+  StageApprovalMode,
   StageRunRecord,
 } from "../../../../backend/src/domain/types";
 
@@ -60,10 +64,17 @@ export interface RunArtifactsResponse {
   diff: string | null;
 }
 
+export interface RunStageStateResponse {
+  pausedStage: StageName | null;
+  nextStage: StageName | null;
+  approvedStages: StageName[];
+}
+
 export interface RunDetailResponse {
   run: RunRecord;
   stageRuns: StageRunRecord[];
   artifacts: RunArtifactsResponse;
+  stageState?: RunStageStateResponse;
   active: boolean;
 }
 
@@ -72,6 +83,7 @@ export interface SettingsResponse {
   model_presets: ModelPreset[];
   role_defaults: RoleModelMap;
   role_efforts: RoleEffortMap;
+  role_temperatures?: RoleTemperatureMap;
   repos: RepoEntry[];
   limits: LimitsConfig;
 }
@@ -140,15 +152,18 @@ export interface CreateRunPayload {
   prompt: string;
   repoPath: string;
   baseBranch?: string;
+  stageApprovalMode?: StageApprovalMode;
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
   effortOverrides?: RoleEffortMap;
+  temperatureOverrides?: RoleTemperatureMap;
   limitsOverride?: RunLimitsOverride;
   extraPinnedSkills?: string[];
 }
 
 export interface ApproveRunPayload {
   action?: "approve" | "revise";
+  stage?: StageName;
   plan?: Plan;
   feedback?: string;
   answers?: Record<string, string>;
@@ -158,5 +173,6 @@ export interface RetryRunPayload {
   presetId?: PresetName;
   modelOverrides?: RoleModelMap;
   effortOverrides?: RoleEffortMap;
+  temperatureOverrides?: RoleTemperatureMap;
   limitsOverride?: RunLimitsOverride;
 }

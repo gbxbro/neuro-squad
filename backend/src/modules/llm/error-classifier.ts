@@ -219,6 +219,18 @@ export function classifyProviderError(err: unknown): ClassifiedProviderError {
     };
   }
 
+  // 6b. Subscription usage limit (e.g. Claude Pro "You've hit your limit · resets ...")
+  if (/you(?:'|’)?ve hit your (?:[\w-]+\s+)?limit|usage limit reached|subscription limit/i.test(haystack)) {
+    return {
+      category: "rate_limit",
+      title: "Достигнут лимит подписки",
+      detail,
+      httpStatus: raw.statusCode,
+      errorCode: raw.code,
+      retryable: false,
+    };
+  }
+
   // 7. Temporary rate limit (429 AFTER ruling out no_credits and quota_exceeded)
   if (raw.statusCode === 429 || /rate[-\s]?limit|too many requests|resource[-\s]?exhausted/i.test(haystack)) {
     return {

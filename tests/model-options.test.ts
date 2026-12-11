@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { DEFAULT_MODEL_CATALOG } from "../backend/src/modules/llm/model-catalog";
 import { CHARACTER_PLACEHOLDER_IMAGE } from "../frontend/src/shared/lib/assets";
 import { ensureModelOption, mapCatalogToModelOptions } from "../frontend/src/shared/lib/model-options";
 
+const PUBLIC_DIR = join(import.meta.dir, "..", "public");
+
 describe("shared/model-options adapter", () => {
-  test("maps catalog entries into ModelOption with sequential pixel codes and placeholder artwork", () => {
+  test("maps catalog entries into ModelOption with sequential pixel codes and drop-in character art paths", () => {
     const options = mapCatalogToModelOptions(DEFAULT_MODEL_CATALOG);
 
     expect(options.length).toBe(DEFAULT_MODEL_CATALOG.length);
@@ -13,7 +17,11 @@ describe("shared/model-options adapter", () => {
     expect(options[9]?.code).toBe("UNIT // 10");
 
     for (const opt of options) {
-      expect(opt.characterImage).toBe(CHARACTER_PLACEHOLDER_IMAGE);
+      // Art is resolved by convention; the UI falls back to the placeholder when the PNG is missing.
+      expect(opt.characterImage).toBe(`/assets/characters/${opt.characterKey}.png`);
+      expect(opt.power).toBeGreaterThan(0);
+      expect(opt.power).toBeLessThanOrEqual(100);
+      expect(["S", "A", "B", "C"]).toContain(opt.tier ?? "");
       expect(opt.stats).toBeDefined();
       expect(opt.stats!.reasoning).toBeGreaterThanOrEqual(1);
       expect(opt.stats!.reasoning).toBeLessThanOrEqual(10);
@@ -30,6 +38,32 @@ describe("shared/model-options adapter", () => {
     expect(apiOpus?.pricing).toBe("$4/$20");
     expect(apiOpus?.role).toBe("Deep Reasoning Core");
     expect(apiOpus?.stats?.reasoning).toBe(10);
+    expect(apiOpus?.shortName).toBe("Claude Opus 5.5");
+  });
+
+  test("shares one character per model family across access channels", () => {
+    const options = mapCatalogToModelOptions(DEFAULT_MODEL_CATALOG);
+    const keyOf = (id: string) => options.find((o) => o.id === id)?.characterKey;
+
+    expect(keyOf("claude-code/opus")).toBe("claude-opus");
+    expect(keyOf("anthropic/claude-opus-5-5")).toBe("claude-opus");
+    expect(keyOf("claude-code/sonnet")).toBe("claude-sonnet");
+    expect(keyOf("openai-codex/gpt-6.2-sol")).toBe("gpt-sol");
+    expect(keyOf("openai/gpt-6.2-sol")).toBe("gpt-sol");
+    expect(keyOf("google/gemini-3.5-flash-lite")).toBe("gemini-flash-lite");
+    expect(keyOf("google/gemini-3.8-flash")).toBe("gemini-flash");
+    expect(options.find((o) => o.id === "claude-code/sonnet")?.shortName).toBe("Claude Sonnet");
+  });
+
+  test("ships placeholder and character PNG assets for all ready model families", () => {
+    expect(existsSync(join(PUBLIC_DIR, CHARACTER_PLACEHOLDER_IMAGE.replace(/^\/+/, "")))).toBe(true);
+
+    const options = mapCatalogToModelOptions(DEFAULT_MODEL_CATALOG);
+    const uniqueKeys = [...new Set(options.map((o) => o.characterKey).filter(Boolean))] as string[];
+    const missing = uniqueKeys.filter((key) => !existsSync(join(PUBLIC_DIR, "assets", "characters", `${key}.png`)));
+
+    // Only claude-fable currently uses the placeholder until its character art is added.
+    expect(missing).toEqual(["claude-fable"]);
   });
 
   test("ensureModelOption prepends fallback entry for unknown custom model IDs without duplicating known ones", () => {

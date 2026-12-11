@@ -2,7 +2,7 @@
 
 Локальный веб-оркестратор для ежедневной разработки на **Bun + TypeScript + Hono + SQLite (Drizzle) + React 19 + Vite + Tailwind CSS v4**.
 
-Позволяет параллельно запускать задачи в 5 режимах (`research`, `design`, `quick-fix`, `feature`, `audit`), изолировать правки через `git worktree`, контролировать качество через автоматический **Quality Gate** и **Reviewer** с чистым контекстом, утверждать планы в **HITL**, использовать подписки **Claude Pro/Max OAuth** и **ChatGPT Plus/Pro OAuth**, указывать конкретные файлы/папки через `@mention`, настраивать детальные лимиты (включая безлимит по шагам/токенам/бюджету), сравнивать эффективность LLM-моделей на вкладке аналитики и изучать устройство системы на вкладке **«Архитектура»** с анимированными схемами.
+Позволяет параллельно запускать задачи в 5 режимах (`research`, `design`, `quick-fix`, `feature`, `audit`), изолировать правки через `git worktree`, контролировать качество через автоматический **Quality Gate** и **Reviewer** с чистым контекстом, утверждать планы в **HITL**, использовать подписки **Claude Pro/Max OAuth** и **ChatGPT Plus/Pro OAuth**, указывать конкретные файлы/папки через `@mention`, настраивать детальные лимиты (включая безлимит по шагам/токенам/бюджету) и сравнивать эффективность LLM-моделей на вкладке аналитики.
 
 Интерфейс выполнен в дизайн-системе **Airy Cyber-Atelier** с поддержкой светлой (**Showroom Light**) и тёмной (**Obsidian Cyber-Atelier**) тем, парящей glass-навигацией, Bento-карточками и кастомным селектором моделей [`ModelSelect`](frontend/src/shared/ui/model-select.tsx) с превью персонажа и пиксельными метриками.
 
@@ -84,7 +84,7 @@ bun run start
 
 ## 3. Архитектура (`backend/` + `frontend/`)
 
-Подробная документация, правила слоёв, дизайн-система и Mermaid-диаграммы вынесены в [`docs/architecture.md`](docs/architecture.md), а **интерактивные анимированные схемы потоков данных** доступны прямо в веб-интерфейсе на вкладке **«Архитектура»**.
+Подробная документация, правила слоёв, дизайн-система и Mermaid-диаграммы вынесены в [`docs/architecture.md`](docs/architecture.md).
 
 Ключевые принципы:
 - **Чёткое разделение на 2 части** с каноническими точками входа:
@@ -108,8 +108,8 @@ ai-orchestrator/
 │   └── src/
 │       ├── main.tsx              # Каноническая точка входа React (шрифты + ThemeProvider)
 │       ├── app/                  # app.tsx, hooks/use-orchestrator-app.ts, styles/global.css (Tailwind v4)
-│       ├── pages/                # workspace/, analytics/, architecture/, settings/, ui-kit/ (dev-only)
-│       ├── widgets/              # sidebar/, stage-stepper/, live-stream/, artifact-viewer/, launch-task/, architecture-diagram/
+│       ├── pages/                # workspace/, analytics/, settings/, ui-kit/ (dev-only)
+│       ├── widgets/              # sidebar/, stage-stepper/, live-stream/, artifact-viewer/, launch-task/
 │       ├── features/             # directory-picker/, hitl-approval/
 │       └── shared/
 │           ├── api/              # contracts.ts (type-only), http-client.ts
@@ -128,7 +128,7 @@ ai-orchestrator/
 
 ## 4. Дизайн-система и кастомизация UI
 
-- **Темы (`Light` / `Dark` / `System`):** управляются через [`ThemeProvider`](frontend/src/shared/lib/theme.tsx) и [`ThemeToggle`](frontend/src/shared/ui/theme-toggle.tsx) в шапке (`localStorage["ai-orchestrator-theme"]`, класс `.dark` на `<html>`, без мигания при загрузке благодаря скрипту в [`frontend/index.html`](frontend/index.html)). Токены палитр и утилиты (`.bg-dot-matrix`, `.surface-glass`, `.bg-dither-subtle`) определены в [`frontend/src/app/styles/global.css`](frontend/src/app/styles/global.css).
+- **Темы (`Light` / `Dark` / `System`):** управляются через [`ThemeProvider`](frontend/src/shared/lib/theme.tsx) и [`ThemeToggle`](frontend/src/shared/ui/theme-toggle.tsx) в шапке (`localStorage["ai-orchestrator-theme"]`, класс `.dark` на `<html>`, без мигания при загрузке благодаря скрипту в [`frontend/index.html`](frontend/index.html)). Токены палитр и утилиты (`.bg-studio`, `.surface-glass`, `.surface-pill`, `.surface-field`) определены в [`frontend/src/app/styles/global.css`](frontend/src/app/styles/global.css).
 - **Шрифты:** локально подключены через `@fontsource` в [`frontend/src/main.tsx`](frontend/src/main.tsx) — `Geist Variable` (UI), `Geist Mono Variable` (код/метрики/таблицы) и `Silkscreen` / `Pixelify Sans Variable` (пиксельные коды и микро-бейджи).
 - **Персонажи для моделей в `ModelSelect`:** по умолчанию все модели каталога используют заглушку `public/assets/characters/character-placeholder.jpg`. Чтобы привязать индивидуальный арт, акцентный цвет или статы к конкретной модели по её `id`, добавьте запись в `MODEL_VISUAL_OVERRIDES` в [`frontend/src/shared/lib/model-options.ts`](frontend/src/shared/lib/model-options.ts).
 - **Логотип:** в хедере используется изолированный компонент [`LogoPlaceholder`](frontend/src/shared/ui/logo-placeholder.tsx) — при появлении финального логотипа достаточно заменить его реализацию в одном файле.

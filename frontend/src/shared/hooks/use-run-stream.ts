@@ -7,6 +7,7 @@ const RUN_STREAM_EVENT_TYPES: readonly RunStreamEvent["type"][] = [
   "text_delta",
   "reasoning_delta",
   "status",
+  "user_message",
   "tool_call",
   "tool_result",
   "gate_output",

@@ -3,7 +3,6 @@ import type {
   AgentRole,
   InstructionsListResponse,
   LimitsConfig,
-  ModelCatalogEntry,
   ModelCheckResult,
   ModelPreset,
   ProviderCheckEntry,
@@ -18,14 +17,6 @@ import type {
 import { httpClient } from "../../shared/api/http-client";
 
 export const ROLES: readonly AgentRole[] = ["scout", "researcher", "planner", "coder", "reviewer"];
-export const PROVIDERS: readonly ProviderId[] = [
-  "claude-code",
-  "openai-codex",
-  "anthropic",
-  "openai",
-  "google",
-  "openai-compatible",
-];
 
 export const PROVIDER_META: Record<
   ProviderId,
@@ -40,6 +31,11 @@ export const PROVIDER_META: Record<
     label: "ChatGPT Plus/Pro (OAuth)",
     envVar: "CODEX_AUTH_PATH",
     hint: "Подписка ChatGPT Plus/Pro через OAuth (~/.codex/auth.json, как в Zed) — GPT-6 Luna/Terra/Sol/Astra без доп. API-кредитов",
+  },
+  "google-antigravity": {
+    label: "Google AI Pro (Antigravity OAuth)",
+    envVar: "ANTIGRAVITY_ACP_PATH (опционально)",
+    hint: "Подписка Google AI Pro / Ultra через Antigravity OAuth (как в Zed) — Gemini 4 Neon/Carbon/Hydrogen без лимитов Free Tier AI Studio",
   },
   anthropic: {
     label: "anthropic (API)",
@@ -83,6 +79,7 @@ export function useSettingsState() {
   const [checkingModels, setCheckingModels] = useState(false);
   const [loggingInClaude, setLoggingInClaude] = useState(false);
   const [loggingInCodex, setLoggingInCodex] = useState(false);
+  const [loggingInGoogle, setLoggingInGoogle] = useState(false);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [instructions, setInstructions] = useState<InstructionsListResponse | null>(null);
@@ -90,20 +87,6 @@ export function useSettingsState() {
   const [docId, setDocId] = useState<string>("");
   const [docRaw, setDocRaw] = useState<string>("");
   const [newSkillId, setNewSkillId] = useState<string>("");
-
-  const [newModel, setNewModel] = useState<{
-    provider: ProviderId;
-    model: string;
-    label: string;
-    inputCostPer1M: string;
-    outputCostPer1M: string;
-  }>({
-    provider: "claude-code",
-    model: "",
-    label: "",
-    inputCostPer1M: "0",
-    outputCostPer1M: "0",
-  });
 
   const [newRepo, setNewRepo] = useState({ name: "", path: "", defaultBranch: "main" });
   const [pickingRepoDir, setPickingRepoDir] = useState(false);
@@ -302,41 +285,46 @@ export function useSettingsState() {
     }
   };
 
-  const handleAddModel = async () => {
-    if (!settings) return;
-    if (!newModel.model.trim() || !newModel.label.trim()) {
-      setError("Укажите идентификатор модели и отображаемое имя.");
-      return;
-    }
-    const id = `${newModel.provider}/${newModel.model.trim()}`;
-    const entry: ModelCatalogEntry = {
-      id,
-      provider: newModel.provider,
-      model: newModel.model.trim(),
-      label: newModel.label.trim(),
-      inputCostPer1M: Math.max(0, Number(newModel.inputCostPer1M) || 0),
-      outputCostPer1M: Math.max(0, Number(newModel.outputCostPer1M) || 0),
-    };
-    const nextCatalog = [...settings.model_catalog.filter((m) => m.id !== id), entry];
-    await saveSettingsPatch({ model_catalog: nextCatalog }, `Модель ${id} добавлена в каталог.`);
-    setNewModel({ ...newModel, model: "", label: "" });
-  };
+  const handleGoogleAntigravityOAuthLogin = async () => {
+    setLoggingInGoogle(true);
+    setError(null);
+    setNotice(null);
+    stopOAuthPolling();
+    try {
+      const res = await httpClient.loginGoogleAntigravity();
+      setNotice(res.message);
 
-  const handleDeleteModel = async (id: string) => {
-    if (!settings) return;
-    const nextCatalog = settings.model_catalog.filter((m) => m.id !== id);
-    await saveSettingsPatch({ model_catalog: nextCatalog }, `Модель ${id} удалена из каталога.`);
-  };
-
-  const handleUpdateRoleDefault = (role: AgentRole, modelId: string) => {
-    if (!settings) return;
-    const next: RoleModelMap = { ...settings.role_defaults };
-    if (modelId) {
-      next[role] = modelId;
-    } else {
-      delete next[role];
+      let attempts = 0;
+      pollTimerRef.current = setInterval(() => {
+        attempts += 1;
+        httpClient
+          .checkProviders()
+          .then((checked) => {
+            applyProviderChecks(checked.providers);
+            const agy = checked.providers.find((p) => p.provider === "google-antigravity");
+            const stillWaiting = agy?.message.includes("Ожидание") ?? false;
+            if (agy?.configured && !stillWaiting) {
+              stopOAuthPolling();
+              setLoggingInGoogle(false);
+              setNotice(
+                `Google AI Pro OAuth подключён${agy.accountLabel ? ` (${agy.accountLabel})` : ""}! Модели Gemini 4 Neon/Carbon/Hydrogen готовы к работе.`,
+              );
+            } else if (attempts >= 48) {
+              stopOAuthPolling();
+              setLoggingInGoogle(false);
+            }
+          })
+          .catch(() => {
+            if (attempts >= 48) {
+              stopOAuthPolling();
+              setLoggingInGoogle(false);
+            }
+          });
+      }, 2500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось запустить Google OAuth");
+      setLoggingInGoogle(false);
     }
-    setSettings({ ...settings, role_defaults: next });
   };
 
   const handleUpdateRoleEffort = (role: AgentRole, effort: ReasoningEffort) => {
@@ -345,17 +333,61 @@ export function useSettingsState() {
     setSettings({ ...settings, role_efforts: next });
   };
 
-  const handleUpdatePresetRole = (presetIdx: number, role: AgentRole, modelId: string) => {
+  const handleUpdateRoleTemperature = (role: AgentRole, temperature: number) => {
+    if (!settings) return;
+    const clamped = Math.round(Math.max(0, Math.min(1.5, temperature)) * 10) / 10;
+    const next = { ...(settings.role_temperatures ?? {}), [role]: clamped };
+    setSettings({ ...settings, role_temperatures: next });
+  };
+
+  /** Applies a character-select pick (model + effort + temperature) for a role default in one update. */
+  const handleUpdateRoleLoadout = (
+    role: AgentRole,
+    next: { modelId: string; effort?: ReasoningEffort; temperature?: number },
+  ) => {
+    if (!settings) return;
+    const roleDefaults: RoleModelMap = { ...settings.role_defaults };
+    if (next.modelId) {
+      roleDefaults[role] = next.modelId;
+    } else {
+      delete roleDefaults[role];
+    }
+    const roleEfforts: RoleEffortMap = next.effort
+      ? { ...settings.role_efforts, [role]: next.effort }
+      : settings.role_efforts;
+    const roleTemperatures =
+      typeof next.temperature === "number"
+        ? {
+            ...(settings.role_temperatures ?? {}),
+            [role]: Math.round(Math.max(0, Math.min(1.5, next.temperature)) * 10) / 10,
+          }
+        : settings.role_temperatures;
+    setSettings({
+      ...settings,
+      role_defaults: roleDefaults,
+      role_efforts: roleEfforts,
+      role_temperatures: roleTemperatures,
+    });
+  };
+
+  /** Applies a character-select pick (model + effort) for a preset role in one update. */
+  const handleUpdatePresetLoadout = (
+    presetIdx: number,
+    role: AgentRole,
+    next: { modelId: string; effort?: ReasoningEffort },
+  ) => {
     if (!settings) return;
     const nextPresets: ModelPreset[] = settings.model_presets.map((p, idx) => {
       if (idx !== presetIdx) return p;
       const roles: RoleModelMap = { ...p.roles };
-      if (modelId) {
-        roles[role] = modelId;
+      if (next.modelId) {
+        roles[role] = next.modelId;
       } else {
         delete roles[role];
       }
-      return { ...p, roles };
+      if (!next.effort) return { ...p, roles };
+      const efforts: RoleEffortMap = { ...(p.efforts ?? {}), [role]: next.effort };
+      return { ...p, roles, efforts };
     });
     setSettings({ ...settings, model_presets: nextPresets });
   };
@@ -491,6 +523,7 @@ export function useSettingsState() {
     checkingModels,
     loggingInClaude,
     loggingInCodex,
+    loggingInGoogle,
     instructions,
     docType,
     docId,
@@ -498,8 +531,6 @@ export function useSettingsState() {
     setDocRaw,
     newSkillId,
     setNewSkillId,
-    newModel,
-    setNewModel,
     newRepo,
     setNewRepo,
     pickingRepoDir,
@@ -515,12 +546,12 @@ export function useSettingsState() {
     handleCheckModels,
     handleClaudeOAuthLogin,
     handleOpenAiCodexOAuthLogin,
-    handleAddModel,
-    handleDeleteModel,
-    handleUpdateRoleDefault,
+    handleGoogleAntigravityOAuthLogin,
     handleUpdateRoleEffort,
-    handleUpdatePresetRole,
+    handleUpdateRoleTemperature,
     handleUpdatePresetEffort,
+    handleUpdateRoleLoadout,
+    handleUpdatePresetLoadout,
     handleAddRepo,
     handleDeleteRepo,
     handlePickRepoDirectory,

@@ -4,6 +4,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
 import type { ModelCatalogEntry, ProviderId, ProviderStatus, ReasoningEffort } from "../../domain/types";
 import { getClaudeCodeAuthStatus } from "./claude-code-oauth";
+import { getGoogleAntigravityAuthStatus } from "./google-antigravity-oauth";
 import { parseModelId } from "./model-catalog";
 import { createCodexOAuthFetch, getOpenAiCodexAuthStatus, OPENAI_CODEX_BASE_URL } from "./openai-codex-oauth";
 
@@ -13,6 +14,7 @@ export function buildProviderOptions(
 ): Record<string, Record<string, unknown>> | undefined {
   switch (provider) {
     case "claude-code":
+    case "google-antigravity":
       return undefined;
     case "openai-codex":
       return {
@@ -67,6 +69,7 @@ export function maskSecret(value: string | undefined): string | null {
 export function getProviderStatuses(env: Record<string, string | undefined> = process.env): ProviderStatus[] {
   const claudeCodeAuth = getClaudeCodeAuthStatus(env);
   const openaiCodexAuth = getOpenAiCodexAuthStatus(env);
+  const googleAntigravityAuth = getGoogleAntigravityAuthStatus(env);
   const anthropicKey = env.ANTHROPIC_API_KEY?.trim();
   const openaiKey = env.OPENAI_API_KEY?.trim();
   const googleKey = env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
@@ -89,6 +92,14 @@ export function getProviderStatuses(env: Record<string, string | undefined> = pr
       baseUrl: openaiCodexAuth.authPath,
       authMethod: openaiCodexAuth.configured ? "chatgpt" : null,
       accountLabel: openaiCodexAuth.accountLabel,
+    },
+    {
+      provider: "google-antigravity",
+      configured: googleAntigravityAuth.configured,
+      maskedKey: null,
+      baseUrl: googleAntigravityAuth.cliSource,
+      authMethod: googleAntigravityAuth.authMethod,
+      accountLabel: googleAntigravityAuth.accountLabel,
     },
     {
       provider: "anthropic",
@@ -128,6 +139,10 @@ export function createLanguageModel(
   switch (provider) {
     case "claude-code":
       throw new Error(`Model "${modelId}" uses Claude Code OAuth CLI and must be executed via LlmRunner.runAgent().`);
+    case "google-antigravity":
+      throw new Error(
+        `Model "${modelId}" uses Google Antigravity OAuth ACP and must be executed via LlmRunner.runAgent().`,
+      );
     case "openai-codex": {
       const codex = createOpenAI({
         baseURL: OPENAI_CODEX_BASE_URL,

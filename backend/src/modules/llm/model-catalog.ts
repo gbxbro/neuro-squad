@@ -73,7 +73,36 @@ export const DEFAULT_MODEL_CATALOG: readonly ModelCatalogEntry[] = [
     contextWindow: 1_050_000,
   },
 
-  // Anthropic (Claude 5.5 / Fable 5.2 — API Console)
+  // Google AI Pro / Ultra Subscription via Google Antigravity OAuth ACP ($0 API cost)
+  {
+    id: "google-antigravity/gemini-4-hydrogen",
+    provider: "google-antigravity",
+    model: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen (Google AI Pro OAuth)",
+    inputCostPer1M: 0,
+    outputCostPer1M: 0,
+    contextWindow: 1_048_576,
+  },
+  {
+    id: "google-antigravity/gemini-4-neon",
+    provider: "google-antigravity",
+    model: "gemini-4-neon",
+    label: "Gemini 4 Neon (Google AI Pro OAuth)",
+    inputCostPer1M: 0,
+    outputCostPer1M: 0,
+    contextWindow: 1_048_576,
+  },
+  {
+    id: "google-antigravity/gemini-4-carbon",
+    provider: "google-antigravity",
+    model: "gemini-4-carbon",
+    label: "Gemini 4 Carbon (Google AI Pro OAuth)",
+    inputCostPer1M: 0,
+    outputCostPer1M: 0,
+    contextWindow: 1_048_576,
+  },
+
+    // Anthropic (Claude 5.5 / Fable 5.2 — API Console)
   {
     id: "anthropic/claude-haiku-5-5",
     provider: "anthropic",

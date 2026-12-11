@@ -17,7 +17,7 @@ function renderInline(text: string): ReactNode[] {
 			nodes.push(
 				<code
 					key={keyIdx++}
-					className="rounded-md border border-border/70 bg-secondary/80 px-1.5 py-0.5 font-mono text-[0.9em] text-foreground"
+					className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[0.9em] text-foreground dark:bg-white/[0.08]"
 				>
 					{token.slice(1, -1)}
 				</code>,
@@ -79,16 +79,13 @@ export function MarkdownView({ content, className }: { content: string; classNam
 			}
 			if (i < lines.length) i += 1;
 			blocks.push(
-				<div
-					key={key++}
-					className="overflow-hidden rounded-xl border border-border/80 bg-secondary/50 dark:bg-background/70"
-				>
+				<div key={key++} className="overflow-hidden rounded-2xl bg-foreground/[0.04] dark:bg-black/30">
 					{lang && (
-						<div className="border-b border-border/60 bg-secondary/70 px-3 py-1 font-pixel text-[10px] tracking-[0.08em] text-muted-foreground uppercase">
+						<div className="border-b border-hairline px-3.5 py-1.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
 							{lang}
 						</div>
 					)}
-					<pre className="m-0 overflow-x-auto p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
+					<pre className="m-0 overflow-x-auto p-3.5 font-mono text-[11.5px] leading-relaxed text-foreground">
 						{codeLines.join("\n")}
 					</pre>
 				</div>,
@@ -102,7 +99,7 @@ export function MarkdownView({ content, className }: { content: string; classNam
 		}
 
 		if (HR_RE.test(line)) {
-			blocks.push(<hr key={key++} className="my-2 border-0 border-t border-border/70" />);
+			blocks.push(<hr key={key++} className="my-2 border-0 border-t border-hairline" />);
 			i += 1;
 			continue;
 		}
@@ -116,26 +113,26 @@ export function MarkdownView({ content, className }: { content: string; classNam
 					blocks.push(
 						<h1
 							key={key++}
-							className="mt-2 mb-1 border-b border-border/60 pb-1 text-base font-semibold tracking-tight text-foreground"
+							className="mt-2.5 mb-1 border-b border-hairline pb-1.5 text-base font-semibold tracking-tight text-foreground"
 						>
 							{renderInline(text)}
 						</h1>,
 					);
 				} else if (level === 2) {
 					blocks.push(
-						<h2 key={key++} className="mt-2 mb-0.5 text-sm font-semibold tracking-tight text-foreground">
+						<h2 key={key++} className="mt-2.5 mb-0.5 text-sm font-semibold tracking-tight text-foreground">
 							{renderInline(text)}
 						</h2>,
 					);
 				} else if (level === 3) {
 					blocks.push(
-						<h3 key={key++} className="mt-1.5 text-[13px] font-semibold text-foreground">
+						<h3 key={key++} className="mt-2 text-[13px] font-semibold text-foreground">
 							{renderInline(text)}
 						</h3>,
 					);
 				} else {
 					blocks.push(
-						<h4 key={key++} className="mt-1 text-xs font-semibold text-muted-foreground">
+						<h4 key={key++} className="mt-1.5 text-xs font-semibold text-muted-foreground">
 							{renderInline(text)}
 						</h4>,
 					);
@@ -154,7 +151,7 @@ export function MarkdownView({ content, className }: { content: string; classNam
 			blocks.push(
 				<blockquote
 					key={key++}
-					className="m-0 rounded-r-xl border-l-2 border-[var(--model-accent)] bg-secondary/45 px-3 py-1.5 whitespace-pre-wrap text-muted-foreground"
+					className="m-0 rounded-r-xl border-l-2 border-[var(--model-accent)] bg-foreground/[0.03] px-3.5 py-2 whitespace-pre-wrap text-muted-foreground dark:bg-white/[0.04]"
 				>
 					{renderInline(quoteLines.join("\n"))}
 				</blockquote>,
@@ -212,7 +209,7 @@ export function MarkdownView({ content, className }: { content: string; classNam
 	}
 
 	return (
-		<div className={cn("flex flex-col gap-2 text-[13px] leading-relaxed text-foreground break-words", className)}>
+		<div className={cn("flex flex-col gap-2.5 text-[13px] leading-relaxed text-foreground break-words", className)}>
 			{blocks}
 		</div>
 	);

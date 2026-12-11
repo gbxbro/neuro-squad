@@ -1,26 +1,33 @@
 import {
 	AlertTriangle,
+	ArrowRight,
+	BookOpen,
 	Bot,
 	Brain,
 	CheckCircle2,
 	ChevronDown,
 	ChevronRight,
 	FileSearch,
+	Hand,
 	Loader2,
 	Radio,
+	Send,
 	Terminal,
+	User,
 	Wrench,
 	XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RunStreamEvent, StageName } from "../../shared/api/contracts";
+import type { RunStatus, RunStreamEvent, StageName } from "../../shared/api/contracts";
 import { cn } from "../../shared/lib/cn";
 import { formatDuration, STAGE_LABELS } from "../../shared/lib/formatters";
-import { Badge, BentoCard, Button, MarkdownView } from "../../shared/ui";
+import { BentoCard, Button, MarkdownView, Textarea } from "../../shared/ui";
 import {
+	extractSkillName,
 	formatReadableErrorMessage,
 	getEventStage,
 	groupStreamEvents,
+	isSkillToolName,
 	type StreamFeedItem,
 	summarizeToolArgs,
 	summarizeToolResult,
@@ -38,13 +45,13 @@ function ReasoningCard({
 	const [expanded, setExpanded] = useState(true);
 
 	return (
-		<div className="shrink-0 overflow-hidden rounded-2xl border border-border/75 bg-card/75">
+		<div className="shrink-0 overflow-hidden rounded-2xl bg-[var(--model-accent)]/[0.055] dark:bg-[var(--model-accent)]/[0.08]">
 			<button
 				type="button"
 				onClick={() => setExpanded((v) => !v)}
-				className="flex w-full items-center justify-between gap-2 bg-[var(--model-accent)]/8 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-[var(--model-accent)]/12"
+				className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-[var(--model-accent)]/[0.08]"
 			>
-				<span className="inline-flex items-center gap-1.5">
+				<span className="inline-flex items-center gap-2">
 					{expanded ? (
 						<ChevronDown className="size-3.5 text-muted-foreground" />
 					) : (
@@ -57,7 +64,7 @@ function ReasoningCard({
 				<span className="font-mono text-[11px] text-muted-foreground tabular-nums">{item.text.length} симв.</span>
 			</button>
 			{expanded && (
-				<div className="max-h-80 overflow-y-auto border-l-2 border-[var(--model-accent)] bg-[var(--model-accent)]/4 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
+				<div className="max-h-80 overflow-y-auto border-t border-[var(--model-accent)]/15 px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
 					{item.text}
 					{isLatestActive && <span className="ml-0.5 inline-block animate-pulse text-[var(--model-accent)]">▍</span>}
 				</div>
@@ -66,36 +73,69 @@ function ReasoningCard({
 	);
 }
 
-function ToolCallCard({ item, repoPath }: { item: ToolFeedItem; repoPath?: string }) {
+function formatToolResultBody(item: ToolFeedItem): string {
+	const res = item.result as { output?: unknown; content?: unknown } | undefined;
+	if (isSkillToolName(item.toolName) && typeof res?.content === "string") {
+		return res.content;
+	}
+	if (typeof res?.output === "string") {
+		return res.output;
+	}
+	return JSON.stringify(item.result, null, 2);
+}
+
+function ToolCallCard({ item, repoPath, nested = false }: { item: ToolFeedItem; repoPath?: string; nested?: boolean }) {
 	const [expanded, setExpanded] = useState(false);
 	const finished = item.result !== undefined;
+	const isSkill = isSkillToolName(item.toolName);
+	const skillName = isSkill ? extractSkillName(item.args, item.result) : "";
 	const actionLabel = TOOL_LABELS[item.toolName] ?? item.toolName;
-	const argPreview = summarizeToolArgs(item.toolName, item.args, repoPath);
+	const argPreview = isSkill ? skillName : summarizeToolArgs(item.toolName, item.args, repoPath);
 	const resPreview = finished ? summarizeToolResult(item.toolName, item.result) : "";
 
 	return (
-		<div className="shrink-0 overflow-hidden rounded-2xl border border-border/75 bg-card/75">
+		<div className={cn("shrink-0", !nested && "overflow-hidden rounded-2xl bg-foreground/[0.03] dark:bg-white/[0.04]")}>
 			<button
 				type="button"
 				onClick={() => setExpanded((v) => !v)}
-				className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent/60"
+				className={cn(
+					"flex w-full items-center justify-between gap-2 text-left text-xs text-foreground transition-colors",
+					nested
+						? "py-2 pr-4 pl-8 hover:bg-foreground/[0.03] dark:hover:bg-white/[0.04]"
+						: "px-4 py-2.5 hover:bg-foreground/[0.04] dark:hover:bg-white/[0.05]",
+				)}
 			>
-				<span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+				<span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 					{expanded ? (
 						<ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
 					) : (
 						<ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
 					)}
-					{finished ? (
-						<Wrench className="size-3.5 shrink-0 text-[var(--model-accent)]" />
-					) : (
+					{!finished ? (
 						<Loader2 className="size-3.5 shrink-0 animate-spin text-amber-500" />
+					) : isSkill ? (
+						<BookOpen className="size-3.5 shrink-0 text-[var(--model-accent)]" />
+					) : (
+						<Wrench className="size-3.5 shrink-0 text-[var(--model-accent)]" />
 					)}
-					<span className="shrink-0 font-semibold">{actionLabel}</span>
-					{argPreview && (
-						<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={argPreview}>
-							{argPreview}
+					{isSkill ? (
+						<span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+							<span className="shrink-0 font-medium">{skillName ? `${actionLabel}:` : actionLabel}</span>
+							{skillName && (
+								<span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-foreground" title={skillName}>
+									{skillName}
+								</span>
+							)}
 						</span>
+					) : (
+						<>
+							<span className="shrink-0 font-medium">{actionLabel}</span>
+							{argPreview && (
+								<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={argPreview}>
+									{argPreview}
+								</span>
+							)}
+						</>
 					)}
 				</span>
 				<span className="inline-flex shrink-0 items-center gap-2 text-[11px] whitespace-nowrap">
@@ -117,20 +157,25 @@ function ToolCallCard({ item, repoPath }: { item: ToolFeedItem; repoPath?: strin
 			</button>
 
 			{expanded && (
-				<div className="flex flex-col gap-2 border-t border-border/60 bg-background/50 p-3">
+				<div
+					className={cn(
+						"flex flex-col gap-3",
+						nested ? "mr-4 mb-2.5 ml-10 border-l border-hairline pl-3 pt-1 pb-0.5" : "border-t border-hairline px-4 py-3",
+					)}
+				>
 					<div>
-						<div className="mb-1 text-[11px] text-muted-foreground">Аргументы ({item.toolName})</div>
-						<pre className="m-0 max-h-60 overflow-auto rounded-xl border border-border/70 bg-secondary/50 p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
+						<div className="mb-1 text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">
+							Аргументы · {item.toolName}
+						</div>
+						<pre className="m-0 max-h-60 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground/90">
 							{JSON.stringify(item.args, null, 2)}
 						</pre>
 					</div>
 					{finished && (
-						<div>
-							<div className="mb-1 text-[11px] text-muted-foreground">Результат</div>
-							<pre className="m-0 max-h-60 overflow-auto rounded-xl border border-border/70 bg-secondary/50 p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
-								{typeof (item.result as { output?: unknown })?.output === "string"
-									? (item.result as { output: string }).output
-									: JSON.stringify(item.result, null, 2)}
+						<div className="border-t border-hairline pt-2.5">
+							<div className="mb-1 text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">Результат</div>
+							<pre className="m-0 max-h-60 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground/90">
+								{formatToolResultBody(item)}
 							</pre>
 						</div>
 					)}
@@ -157,20 +202,20 @@ function ToolBatchCard({
 	const previewText = `${previewNames.join(", ")}${remaining > 0 ? ` +${remaining}` : ""}`;
 
 	return (
-		<div className="shrink-0 overflow-hidden rounded-2xl border border-border/75 bg-card/75">
+		<div className="shrink-0 overflow-hidden rounded-2xl bg-foreground/[0.03] dark:bg-white/[0.04]">
 			<button
 				type="button"
 				onClick={() => setExpanded((v) => !v)}
-				className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent/60"
+				className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs text-foreground transition-colors hover:bg-foreground/[0.04] dark:hover:bg-white/[0.05]"
 			>
-				<span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+				<span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 					{expanded ? (
 						<ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
 					) : (
 						<ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
 					)}
 					<FileSearch className="size-3.5 shrink-0 text-[var(--model-accent)]" />
-					<span className="shrink-0 font-semibold">Изучено файлов и поисков: {item.tools.length}</span>
+					<span className="shrink-0 font-medium">Изучено файлов и поисков: {item.tools.length}</span>
 					{previewText && (
 						<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={previewText}>
 							{previewText}
@@ -183,9 +228,9 @@ function ToolBatchCard({
 			</button>
 
 			{expanded && (
-				<div className="flex flex-col gap-1.5 border-t border-border/60 bg-background/50 p-2.5">
+				<div className="divide-y divide-hairline border-t border-hairline">
 					{item.tools.map((t) => (
-						<ToolCallCard key={t.key} item={t} repoPath={repoPath} />
+						<ToolCallCard key={t.key} item={t} repoPath={repoPath} nested />
 					))}
 				</div>
 			)}
@@ -213,9 +258,9 @@ function AssistantMessageCard({
 	}, [item.text, looksLikeJson, trimmed]);
 
 	return (
-		<div className="shrink-0 overflow-hidden rounded-2xl border border-border/75 bg-card/85">
-			<div className="flex items-center justify-between gap-2 border-b border-border/60 bg-secondary/45 px-3 py-2 text-xs text-foreground">
-				<span className="inline-flex items-center gap-1.5">
+		<div className="shrink-0 overflow-hidden rounded-2xl bg-white/50 shadow-[0_6px_18px_-12px_rgba(17,21,31,0.12)] dark:bg-white/[0.06]">
+			<div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-1.5 text-xs text-foreground">
+				<span className="inline-flex items-center gap-2">
 					<Bot className="size-3.5 text-[var(--model-accent)]" />
 					<strong className="font-semibold">{STAGE_LABELS[item.stage]}</strong>
 				</span>
@@ -227,12 +272,12 @@ function AssistantMessageCard({
 				)}
 			</div>
 			{looksLikeJson ? (
-				<pre className="m-0 overflow-x-auto p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
+				<pre className="m-0 overflow-x-auto px-4 pt-1 pb-4 font-mono text-[11.5px] leading-relaxed text-foreground">
 					{displayBody}
 					{isStreaming && <span className="ml-0.5 inline-block animate-pulse text-[var(--model-accent)]">▍</span>}
 				</pre>
 			) : (
-				<div className="p-3">
+				<div className="px-4 pt-1 pb-4">
 					<MarkdownView content={displayBody} />
 					{isStreaming && <span className="ml-0.5 inline-block animate-pulse text-[var(--model-accent)]">▍</span>}
 				</div>
@@ -243,28 +288,44 @@ function AssistantMessageCard({
 
 export interface LiveStreamProps {
 	events: RunStreamEvent[];
-	connected: boolean;
+	connected?: boolean;
 	selectedStage: StageName | "all";
 	onSelectStage: (stage: StageName | "all") => void;
 	isRunning: boolean;
 	activeStage: StageName | null;
+	effectiveStatus?: RunStatus;
+	pausedStage?: StageName | null;
+	nextStage?: StageName | null;
+	needsClarification?: boolean;
+	approveBusy?: boolean;
+	onReviseStage?: (stage: StageName, feedback: string) => Promise<void>;
+	onApproveStage?: (stage: StageName) => Promise<void>;
 	repoPath?: string;
 	runError?: string | null;
 }
 
 export function LiveStream({
 	events,
-	connected,
 	selectedStage,
 	onSelectStage,
 	isRunning,
 	activeStage,
+	effectiveStatus,
+	pausedStage,
+	nextStage,
+	needsClarification = false,
+	approveBusy = false,
+	onReviseStage,
+	onApproveStage,
 	repoPath,
 	runError,
 }: LiveStreamProps) {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const pinnedBottomRef = useRef(true);
 	const [nowMs, setNowMs] = useState(Date.now());
+	const [draft, setDraft] = useState("");
+
+	const isChatActive = isRunning || approveBusy;
 
 	useEffect(() => {
 		if (!isRunning) return;
@@ -325,6 +386,8 @@ export function LiveStream({
 	}, [feed]);
 
 	const showLiveBar = isRunning && (selectedStage === "all" || (activeStage !== null && selectedStage === activeStage));
+	const showStageChatDock =
+		effectiveStatus === "waiting_hitl" && Boolean(pausedStage) && Boolean(onReviseStage) && Boolean(onApproveStage);
 
 	const lastEvent = filteredEvents.at(-1);
 	const lastItem = feed.at(-1);
@@ -348,32 +411,56 @@ export function LiveStream({
 		return "Ожидание ответа модели...";
 	}, [feed, lastEvent, lastItem, activeStage, repoPath]);
 
+	const handleSendFeedback = async () => {
+		if (!pausedStage || !onReviseStage || approveBusy) return;
+		const text = draft.trim();
+		if (!text) return;
+		setDraft("");
+		if (selectedStage !== "all" && selectedStage !== pausedStage) {
+			onSelectStage(pausedStage);
+		}
+		await onReviseStage(pausedStage, text);
+	};
+
 	return (
-		<BentoCard className="flex min-h-0 flex-col overflow-hidden">
-			<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5 text-xs font-medium text-muted-foreground">
+		<BentoCard className="flex min-h-0 flex-col overflow-hidden rounded-[28px]">
+			<div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline px-6 pt-5 pb-4">
 				<span className="inline-flex items-center gap-2">
-					<Radio className={cn("size-3.5", isRunning ? "text-[var(--model-accent)]" : "text-muted-foreground")} />
-					<span className="text-foreground">
-						Чат · {selectedStage === "all" ? "Все этапы" : STAGE_LABELS[selectedStage]}
+					<Radio
+						data-active={isChatActive}
+						className={cn(
+							"size-3.5 transition-transform duration-300 will-change-transform",
+							isChatActive ? "animate-chat-icon-breathe text-cyan-500 dark:text-[#5ce6f5]" : "text-muted-foreground",
+						)}
+					/>
+					<span className="text-sm font-semibold tracking-tight text-foreground">
+						Чат и поток · {selectedStage === "all" ? "Все этапы" : STAGE_LABELS[selectedStage]}
 					</span>
 					{selectedStage !== "all" && (
-						<Button variant="glass" size="xs" onClick={() => onSelectStage("all")}>
+						<Button variant="secondary" size="xs" onClick={() => onSelectStage("all")}>
 							Показать все
 						</Button>
 					)}
 				</span>
-				<Badge variant="status" tone={connected ? "success" : "neutral"} pulsing={connected} dot={!connected}>
-					{connected ? "LIVE" : "OFFLINE"}
-				</Badge>
+				{isChatActive && (
+					<span
+						role="status"
+						aria-label="Идёт обработка в потоке"
+						title="Идёт обработка в потоке"
+						className="inline-flex items-center text-cyan-500 select-none dark:text-[#5ce6f5]"
+					>
+						<Loader2 className="size-3.5 animate-spin" />
+					</span>
+				)}
 			</div>
 
 			<div
 				ref={scrollRef}
 				onScroll={handleScroll}
-				className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain p-4"
+				className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-5"
 			>
 				{feed.length === 0 && !showFallbackRunError ? (
-					<div className="py-4 text-xs text-muted-foreground">
+					<div className="py-6 text-center text-xs text-muted-foreground">
 						{selectedStage === "all"
 							? isRunning
 								? "Подключаемся к потоку событий и запускаем первый этап..."
@@ -388,7 +475,7 @@ export function LiveStream({
 							return (
 								<div
 									key={item.key}
-									className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-secondary/55 px-3 py-2 text-xs text-muted-foreground"
+									className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 text-xs text-muted-foreground dark:bg-white/[0.05]"
 								>
 									<strong className="font-semibold text-foreground">
 										▶ {STAGE_LABELS[item.stage]}
@@ -406,7 +493,7 @@ export function LiveStream({
 							return (
 								<div
 									key={item.key}
-									className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-border/75 bg-secondary/55 px-3 py-2 text-xs"
+									className="flex shrink-0 items-center justify-between gap-2 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 text-xs dark:bg-white/[0.05]"
 								>
 									<span
 										className={
@@ -426,12 +513,24 @@ export function LiveStream({
 
 						if (item.kind === "status") {
 							return (
-								<div
-									key={item.key}
-									className="flex shrink-0 items-center gap-2 px-1.5 py-0.5 text-[11px] text-muted-foreground"
-								>
+								<div key={item.key} className="flex shrink-0 items-center gap-2 px-2 py-0.5 text-[11px] text-muted-foreground">
 									<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--model-accent)]" />
 									<span>{item.message}</span>
+								</div>
+							);
+						}
+
+						if (item.kind === "user_message") {
+							return (
+								<div
+									key={item.key}
+									className="ml-auto flex max-w-[88%] shrink-0 flex-col gap-1.5 rounded-2xl bg-primary px-4 py-3 text-primary-foreground shadow-[0_10px_24px_-14px_rgba(17,21,31,0.5)]"
+								>
+									<div className="flex items-center gap-1.5 text-[11px] font-semibold text-primary-foreground/75">
+										<User className="size-3" />
+										<span>Вы · {STAGE_LABELS[item.stage]}</span>
+									</div>
+									<div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">{item.text}</div>
 								</div>
 							);
 						}
@@ -462,13 +561,13 @@ export function LiveStream({
 
 						if (item.kind === "gate") {
 							return (
-								<div key={item.key} className="shrink-0 overflow-hidden rounded-2xl border border-border/75 bg-card/85">
-									<div className="flex items-center gap-2 border-b border-border/60 bg-secondary/45 px-3 py-2 text-xs">
+								<div key={item.key} className="shrink-0 overflow-hidden rounded-2xl bg-foreground/[0.04] dark:bg-white/[0.04]">
+									<div className="flex items-center gap-2 px-4 py-2.5 text-xs">
 										<Terminal className="size-3.5 text-sky-500" />
 										<span className="font-medium text-foreground">Quality Gate:</span>
 										<span className="font-mono text-muted-foreground">{item.command}</span>
 									</div>
-									<div className="max-h-64 overflow-auto bg-zinc-950 p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-zinc-100">
+									<div className="max-h-64 overflow-auto bg-zinc-950 p-3.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-zinc-100">
 										{item.chunks.map((c, cIdx) => (
 											<span key={cIdx} className={c.stream === "stderr" ? "text-red-300" : "text-zinc-200"}>
 												{c.chunk}
@@ -485,7 +584,7 @@ export function LiveStream({
 						return (
 							<div
 								key={item.key}
-								className="flex shrink-0 gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 p-3 text-xs whitespace-pre-wrap text-destructive dark:text-red-200"
+								className="flex shrink-0 gap-2.5 rounded-2xl bg-destructive/12 p-4 text-xs whitespace-pre-wrap text-destructive dark:text-red-200"
 							>
 								<AlertTriangle className="mt-0.5 size-4 shrink-0" />
 								<div className="min-w-0 flex-1">
@@ -501,7 +600,7 @@ export function LiveStream({
 				)}
 
 				{showFallbackRunError && runError && (
-					<div className="flex shrink-0 gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 p-3 text-xs whitespace-pre-wrap text-destructive dark:text-red-200">
+					<div className="flex shrink-0 gap-2.5 rounded-2xl bg-destructive/12 p-4 text-xs whitespace-pre-wrap text-destructive dark:text-red-200">
 						<AlertTriangle className="mt-0.5 size-4 shrink-0" />
 						<div>
 							<div className="mb-0.5 font-semibold">Причина ошибки</div>
@@ -511,20 +610,93 @@ export function LiveStream({
 				)}
 
 				{showLiveBar && (
-					<div className="flex shrink-0 flex-col gap-1 rounded-2xl border border-[var(--model-accent)]/35 bg-[var(--model-accent)]/8 px-3 py-2.5 text-xs">
-						<div className="flex items-center gap-2">
-							<Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--model-accent)]" />
+					<div className="flex shrink-0 flex-col gap-1 rounded-2xl border border-cyan-500/35 bg-cyan-500/12 px-4 py-3 text-xs shadow-[0_0_24px_-10px_rgba(6,182,212,0.55)] dark:border-cyan-400/35 dark:bg-cyan-400/12">
+						<div className="flex items-center gap-2.5">
+							<Loader2 className="size-3.5 shrink-0 animate-spin text-cyan-600 dark:text-[#5ce6f5]" />
 							<span className="font-medium text-foreground">{liveActivityText}</span>
 							<span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">{silentSec}с</span>
 						</div>
 						{silentSec >= 15 && (
-							<div className="pl-5.5 text-[11px] text-muted-foreground">
+							<div className="pl-6 text-[11px] text-muted-foreground">
 								Модель думает или анализирует файлы — ждём следующий шаг...
 							</div>
 						)}
 					</div>
 				)}
 			</div>
+
+			{showStageChatDock && pausedStage && (
+				<div className="shrink-0 border-t border-amber-500/30 bg-amber-500/[0.08] px-5 pt-3.5 pb-4 dark:border-amber-400/25 dark:bg-amber-400/[0.07]">
+					<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+						<div className="flex min-w-0 items-center gap-2">
+							{approveBusy ? (
+								<Loader2 className="size-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-300" />
+							) : (
+								<Hand className="size-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+							)}
+							<span className="truncate text-xs font-semibold text-foreground">
+								Этап «{STAGE_LABELS[pausedStage]}» ждёт проверки
+							</span>
+							{selectedStage !== "all" && selectedStage !== pausedStage && (
+								<Button variant="secondary" size="xs" onClick={() => onSelectStage(pausedStage)}>
+									Открыть этап
+								</Button>
+							)}
+						</div>
+
+						<Button
+							variant="success"
+							size="sm"
+							disabled={approveBusy || needsClarification}
+							onClick={() => void onApproveStage?.(pausedStage)}
+							title={
+								needsClarification
+									? "Сначала ответьте на уточняющие вопросы Планировщика"
+									: nextStage
+										? `Одобрить результат и передать задачу этапу «${STAGE_LABELS[nextStage]}»`
+										: "Утвердить финальный результат этапа"
+							}
+						>
+							<CheckCircle2 className="size-3.5" />
+							<span>
+								{approveBusy ? "Передача..." : nextStage ? `Одобрить → ${STAGE_LABELS[nextStage]}` : "Утвердить результат"}
+							</span>
+							{nextStage && !approveBusy && <ArrowRight className="size-3.5" />}
+						</Button>
+					</div>
+
+					<div className="flex items-end gap-2">
+						<Textarea
+							rows={2}
+							value={draft}
+							disabled={approveBusy}
+							onChange={(e) => setDraft(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter" && !e.shiftKey) {
+									e.preventDefault();
+									void handleSendFeedback();
+								}
+							}}
+							placeholder={
+								needsClarification
+									? `Ответьте на вопросы этапа «${STAGE_LABELS[pausedStage]}» здесь или в карточке справа...`
+									: `Напишите правку для этапа «${STAGE_LABELS[pausedStage]}» — результат справа обновится после завершения...`
+							}
+							className="min-h-[60px] flex-1 resize-none text-xs"
+						/>
+						<Button
+							size="md"
+							disabled={approveBusy || !draft.trim()}
+							onClick={() => void handleSendFeedback()}
+							title="Отправить правку агенту (Enter)"
+							className="shrink-0"
+						>
+							<Send className="size-3.5" />
+							<span>{approveBusy ? "..." : "Править"}</span>
+						</Button>
+					</div>
+				</div>
+			)}
 		</BentoCard>
 	);
 }

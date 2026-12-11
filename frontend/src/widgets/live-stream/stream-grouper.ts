@@ -33,6 +33,7 @@ export type StreamFeedItem =
       ts: string;
     }
   | { kind: "status"; key: string; stage: StageName; message: string; ts: string }
+  | { kind: "user_message"; key: string; stage: StageName; text: string; ts: string }
   | { kind: "text"; key: string; stage: StageName; text: string; ts: string }
   | { kind: "reasoning"; key: string; stage: StageName; text: string; ts: string }
   | ToolFeedItem
@@ -67,12 +68,39 @@ export const TOOL_LABELS: Record<string, string> = {
   Bash: "Команда",
   runCommand: "Команда",
   loadSkill: "Скилл",
+  Skill: "Скилл",
 };
 
+export function isSkillToolName(toolName: string): boolean {
+  return toolName === "loadSkill" || toolName === "Skill";
+}
+
+export function extractSkillName(args: unknown, result?: unknown): string {
+  if (args && typeof args === "object") {
+    const a = args as Record<string, unknown>;
+    for (const key of ["id", "skillId", "skill", "name"] as const) {
+      const val = a[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
+    }
+  }
+  if (result && typeof result === "object") {
+    const r = result as Record<string, unknown>;
+    for (const key of ["id", "skillId", "skill", "name"] as const) {
+      const val = r[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
+    }
+  }
+  return "";
+}
+
 export function getEventStage(ev: RunStreamEvent): StageName | null {
+  if (ev.type === "hitl_waiting") return ev.stage ?? "hitl";
   if ("stage" in ev && ev.stage) return ev.stage;
   if (ev.type === "gate_output") return "gate";
-  if (ev.type === "hitl_waiting") return "hitl";
   return null;
 }
 
@@ -135,8 +163,8 @@ export function summarizeToolArgs(toolName: string, args: unknown, repoPath?: st
   if (toolName === "runCommand" || toolName === "Bash") {
     return typeof a.command === "string" ? a.command : "";
   }
-  if (toolName === "loadSkill") {
-    return typeof a.skillId === "string" ? a.skillId : "";
+  if (isSkillToolName(toolName)) {
+    return extractSkillName(args);
   }
 
   const firstVal = Object.values(a).find((v) => typeof v === "string");
@@ -148,6 +176,10 @@ export function summarizeToolResult(toolName: string, result: unknown): string {
   const r = result as Record<string, unknown>;
   if (r.ok === false && typeof r.error === "string") {
     return r.error.slice(0, 70);
+  }
+  if (isSkillToolName(toolName)) {
+    if (r.source === "repo") return "repo";
+    return "";
   }
   if (toolName === "listFiles" && Array.isArray(r.files)) {
     return `${r.files.length} файл.`;
@@ -233,6 +265,17 @@ export function groupStreamEvents(events: RunStreamEvent[]): StreamFeedItem[] {
         key,
         stage: ev.stage,
         message: ev.message,
+        ts: ev.ts,
+      });
+      return;
+    }
+
+    if (ev.type === "user_message") {
+      rawItems.push({
+        kind: "user_message",
+        key,
+        stage: ev.stage,
+        text: ev.text,
         ts: ev.ts,
       });
       return;

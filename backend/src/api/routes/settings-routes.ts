@@ -7,14 +7,17 @@ import {
   type RepoEntry,
   type RoleEffortMap,
   type RoleModelMap,
+  type RoleTemperatureMap,
   type RunStore,
 } from "../../domain/types";
 import {
   DEFAULT_MODEL_CATALOG,
   DEFAULT_MODEL_PRESETS,
   DEFAULT_ROLE_EFFORTS,
+  isGoogleAntigravityLoginInProgress,
   probeCatalogModels,
   startClaudeCodeOAuthLogin,
+  startGoogleAntigravityOAuthLogin,
   startOpenAiCodexOAuthLogin,
 } from "../../modules/llm";
 import { UpdateSettingsBodySchema } from "../schemas";
@@ -32,6 +35,10 @@ export function buildSettingsResponse(store: RunStore) {
     if (!catalog.some((m) => m.provider === "claude-code")) {
       catalog = [...claudeCodeDefaults, ...catalog];
     }
+    const antigravityDefaults = DEFAULT_MODEL_CATALOG.filter((m) => m.provider === "google-antigravity");
+    if (!catalog.some((m) => m.provider === "google-antigravity")) {
+      catalog = [...antigravityDefaults, ...catalog];
+    }
   } else {
     catalog = [...DEFAULT_MODEL_CATALOG];
   }
@@ -41,6 +48,7 @@ export function buildSettingsResponse(store: RunStore) {
     ...DEFAULT_ROLE_EFFORTS,
     ...(store.getSetting<RoleEffortMap>("role_efforts") ?? {}),
   };
+  const roleTemperatures: RoleTemperatureMap = store.getSetting<RoleTemperatureMap>("role_temperatures") ?? {};
   const repos = store.getSetting<RepoEntry[]>("repos") ?? [];
   const limits = LimitsConfigSchema.parse(store.getSetting("limits") ?? {});
 
@@ -49,6 +57,7 @@ export function buildSettingsResponse(store: RunStore) {
     model_presets: presets,
     role_defaults: roleDefaults,
     role_efforts: roleEfforts,
+    role_temperatures: roleTemperatures,
     repos,
     limits,
   };
@@ -76,6 +85,9 @@ export function createSettingsRoutes(deps: { store: RunStore; llm: LlmRunner }):
     }
     if (body.role_efforts !== undefined) {
       deps.store.setSetting("role_efforts", body.role_efforts);
+    }
+    if (body.role_temperatures !== undefined) {
+      deps.store.setSetting("role_temperatures", body.role_temperatures);
     }
     if (body.repos !== undefined) {
       deps.store.setSetting("repos", body.repos);
@@ -108,6 +120,14 @@ export function createSettingsRoutes(deps: { store: RunStore; llm: LlmRunner }):
     return c.json(res);
   });
 
+  app.post("/api/providers/google-antigravity/login", async (c) => {
+    const res = await startGoogleAntigravityOAuthLogin();
+    if (!res.started) {
+      return c.json({ error: res.message }, 400);
+    }
+    return c.json(res);
+  });
+
   app.post("/api/providers/check", (c) => {
     const checkedAt = new Date().toISOString();
     const providers = deps.llm.getProviderStatuses().map((p) => {
@@ -125,6 +145,16 @@ export function createSettingsRoutes(deps: { store: RunStore; llm: LlmRunner }):
           message = `ChatGPT OAuth подключён${p.accountLabel ? ` (${p.accountLabel})` : ""}`;
         } else {
           message = "Нажмите «Войти через ChatGPT OAuth» (использует подписку ChatGPT Plus/Pro)";
+        }
+      } else if (p.provider === "google-antigravity") {
+        if (isGoogleAntigravityLoginInProgress()) {
+          message = "Ожидание завершения входа Google OAuth в браузере...";
+        } else if (p.configured) {
+          message = `Google AI Pro OAuth подключён${p.accountLabel ? ` (${p.accountLabel})` : ""}${p.baseUrl ? ` · ${p.baseUrl}` : ""}`;
+        } else if (p.baseUrl) {
+          message = `Antigravity ACP найден (${p.baseUrl}) — нажмите «Войти через Google OAuth»`;
+        } else {
+          message = "Antigravity ACP не найден (установите в Zed или задайте ANTIGRAVITY_ACP_PATH)";
         }
       } else if (p.configured) {
         message =
@@ -150,7 +180,6 @@ export function createSettingsRoutes(deps: { store: RunStore; llm: LlmRunner }):
     const models = await probeCatalogModels(settings.model_catalog);
     return c.json({ models, checkedAt });
   });
-
 
   return app;
 }

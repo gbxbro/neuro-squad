@@ -1,7 +1,7 @@
 import { Check, MessageSquare, RotateCcw, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ApproveRunPayload, Plan } from "../../shared/api/contracts";
-import { BentoCard, Button, Input, Textarea } from "../../shared/ui";
+import { Button, Input, Textarea } from "../../shared/ui";
 
 export interface HitlApprovalPanelProps {
 	plan: Plan;
@@ -32,8 +32,8 @@ export function HitlApprovalPanel({ plan, busy, onSubmit }: HitlApprovalPanelPro
 		};
 
 		return (
-			<BentoCard techCode="HITL // CLARIFY" className="border-amber-500/45 bg-amber-500/6 p-4">
-				<div className="flex flex-col gap-3">
+			<div className="rounded-[24px] border border-amber-500/20 bg-amber-500/[0.08] p-5">
+				<div className="flex flex-col gap-3.5">
 					<div className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
 						<MessageSquare className="size-4" />
 						<span>Планировщику нужны уточнения</span>
@@ -41,9 +41,9 @@ export function HitlApprovalPanel({ plan, busy, onSubmit }: HitlApprovalPanelPro
 
 					<div className="text-[13px] text-muted-foreground">{plan.summary}</div>
 
-					<div className="flex flex-col gap-2.5">
+					<div className="flex flex-col gap-3">
 						{plan.questions.map((q, idx) => (
-							<div key={q.id} className="flex flex-col gap-2 rounded-2xl border border-border/75 bg-card/85 p-3">
+							<div key={q.id} className="flex flex-col gap-2 rounded-[20px] surface-tile p-4">
 								<strong className="text-[13px] font-medium text-foreground">
 									{idx + 1}. {q.question}
 								</strong>
@@ -86,7 +86,7 @@ export function HitlApprovalPanel({ plan, busy, onSubmit }: HitlApprovalPanelPro
 						</Button>
 					</div>
 				</div>
-			</BentoCard>
+			</div>
 		);
 	}
 
@@ -119,15 +119,15 @@ export function HitlApprovalPanel({ plan, busy, onSubmit }: HitlApprovalPanelPro
 	};
 
 	return (
-		<BentoCard techCode="HITL // GATE" className="border-amber-500/45 bg-amber-500/6 p-4">
-			<div className="flex flex-col gap-3">
+		<div className="rounded-2xl bg-amber-500/[0.09] p-5">
+			<div className="flex flex-col gap-3.5">
 				<div className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
 					<ShieldAlert className="size-4" />
 					<span>HITL: Утвердите или отредактируйте plan.json</span>
 				</div>
 
 				{parseError && (
-					<div className="rounded-xl border border-destructive/40 bg-destructive/12 px-3 py-2 text-xs text-destructive dark:text-red-200">
+					<div className="rounded-xl bg-destructive/12 px-3.5 py-2.5 text-xs text-destructive dark:text-red-200">
 						{parseError}
 					</div>
 				)}
@@ -160,7 +160,7 @@ export function HitlApprovalPanel({ plan, busy, onSubmit }: HitlApprovalPanelPro
 				</div>
 
 				<div className="flex flex-wrap justify-end gap-2">
-					<Button variant="glass" disabled={busy} onClick={() => void handleRevise()}>
+					<Button variant="secondary" disabled={busy} onClick={() => void handleRevise()}>
 						<RotateCcw className="size-3.5" />
 						Переделать с комментарием
 					</Button>
@@ -170,6 +170,6 @@ export function HitlApprovalPanel({ plan, busy, onSubmit }: HitlApprovalPanelPro
 					</Button>
 				</div>
 			</div>
-		</BentoCard>
+		</div>
 	);
 }

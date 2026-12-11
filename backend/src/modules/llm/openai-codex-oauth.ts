@@ -221,8 +221,9 @@ export function createCodexOAuthFetch(env: Record<string, string | undefined>): 
           if (!json.instructions || typeof json.instructions !== "string" || !json.instructions.trim()) {
             json.instructions = "You are a helpful software engineering assistant.";
           }
-          // Codex ChatGPT backend does not accept max_output_tokens on /codex/responses
+          // Codex ChatGPT backend does not accept max_output_tokens or temperature on /codex/responses
           delete json.max_output_tokens;
+          delete json.temperature;
           body = JSON.stringify(json);
         } catch {
           // leave non-JSON body intact

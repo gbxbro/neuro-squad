@@ -12,10 +12,12 @@ import type {
   RepoFileItem,
   RunLimitsOverride,
   SettingsResponse,
+  StageApprovalMode,
 } from "../../shared/api/contracts";
 import { httpClient } from "../../shared/api/http-client";
 
 export type SelectedPreset = PresetName | "custom";
+export type LaunchInvalidField = "repo" | "taskKey" | "prompt" | null;
 
 export interface TaskLimitsState {
   maxStepsUnlimited: boolean;
@@ -42,6 +44,14 @@ const FALLBACK_EFFORTS: Record<AgentRole, ReasoningEffort> = {
   planner: "high",
   coder: "medium",
   reviewer: "high",
+};
+
+const FALLBACK_TEMPERATURES: Record<AgentRole, number> = {
+  scout: 0.2,
+  researcher: 0.5,
+  planner: 0.4,
+  coder: 0.3,
+  reviewer: 0.2,
 };
 
 const CLAUDE_CODE_DEFAULT_ROLES: Record<AgentRole, string> = {
@@ -93,6 +103,14 @@ function buildRoleEffortsFromPreset(
   return result;
 }
 
+function buildRoleTemperatures(settings: SettingsResponse): Record<AgentRole, number> {
+  const result = {} as Record<AgentRole, number>;
+  for (const role of ALL_ROLES) {
+    result[role.id] = settings.role_temperatures?.[role.id] ?? FALLBACK_TEMPERATURES[role.id];
+  }
+  return result;
+}
+
 function matchPresetId(
   models: Record<AgentRole, string>,
   efforts: Record<AgentRole, ReasoningEffort>,
@@ -103,7 +121,9 @@ function matchPresetId(
   for (const preset of presets) {
     const presetModels = buildRoleModelsFromPreset(preset, settings, instructions);
     const presetEfforts = buildRoleEffortsFromPreset(preset, settings);
-    const matches = ALL_ROLES.every((r) => models[r.id] === presetModels[r.id] && efforts[r.id] === presetEfforts[r.id]);
+    const matches = ALL_ROLES.every(
+      (r) => models[r.id] === presetModels[r.id] && efforts[r.id] === presetEfforts[r.id],
+    );
     if (matches) return preset.id;
   }
   return "custom";
@@ -144,7 +164,10 @@ function extractAtMentions(text: string): string[] {
   return found;
 }
 
-export function findActiveAtMention(text: string, cursor: number): { start: number; end: number; query: string } | null {
+export function findActiveAtMention(
+  text: string,
+  cursor: number,
+): { start: number; end: number; query: string } | null {
   const before = text.slice(0, cursor);
   const match = before.match(/(?:^|[\s(\[{"',;:])@([A-Za-z0-9_./-]*)$/);
   if (!match) return null;
@@ -152,6 +175,16 @@ export function findActiveAtMention(text: string, cursor: number): { start: numb
   const atPos = cursor - query.length - 1;
   if (atPos < 0 || text[atPos] !== "@") return null;
   return { start: atPos, end: cursor, query };
+}
+
+function focusFieldById(id: string) {
+  if (typeof document === "undefined") return;
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (el instanceof HTMLElement) {
+    el.focus({ preventScroll: true });
+  }
 }
 
 export function useLaunchTaskForm(params: {
@@ -166,13 +199,14 @@ export function useLaunchTaskForm(params: {
   const [instructions, setInstructions] = useState<InstructionsListResponse | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
 
-  const [selectedRepo, setSelectedRepo] = useState<string>("");
-  const [customRepoPath, setCustomRepoPath] = useState<string>("");
+  const [selectedRepo, setSelectedRepoState] = useState<string>("");
+  const [customRepoPath, setCustomRepoPathState] = useState<string>("");
   const [pickingDir, setPickingDir] = useState(false);
   const [showDirBrowser, setShowDirBrowser] = useState(false);
-  const [taskKey, setTaskKey] = useState<string>("");
+  const [taskKey, setTaskKeyState] = useState<string>("");
   const [mode, setMode] = useState<ModeId>("feature");
-  const [prompt, setPrompt] = useState<string>("");
+  const [stageApprovalMode, setStageApprovalMode] = useState<StageApprovalMode>("manual");
+  const [prompt, setPromptState] = useState<string>("");
 
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const [atAnchor, setAtAnchor] = useState<{ start: number; end: number; query: string } | null>(null);
@@ -189,6 +223,7 @@ export function useLaunchTaskForm(params: {
     reviewer: "anthropic/claude-opus-5-5",
   });
   const [roleEfforts, setRoleEfforts] = useState<Record<AgentRole, ReasoningEffort>>({ ...FALLBACK_EFFORTS });
+  const [roleTemperatures, setRoleTemperatures] = useState<Record<AgentRole, number>>({ ...FALLBACK_TEMPERATURES });
   const [showAllRoles, setShowAllRoles] = useState(false);
 
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -207,16 +242,63 @@ export function useLaunchTaskForm(params: {
   const [submitting, setSubmitting] = useState(false);
   const [loggingInClaude, setLoggingInClaude] = useState(false);
   const [loggingInCodex, setLoggingInCodex] = useState(false);
+  const [loggingInGoogle, setLoggingInGoogle] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<LaunchInvalidField>(null);
 
   const initializedRef = useRef(false);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const repoSelectionRef = useRef({ selectedRepo, customRepoPath });
+  repoSelectionRef.current = { selectedRepo, customRepoPath };
+
+  const clearFieldError = useCallback((field: Exclude<LaunchInvalidField, null>) => {
+    setInvalidField((prev) => {
+      if (prev === field) {
+        setError(null);
+        return null;
+      }
+      return prev;
+    });
+  }, []);
+
+  const setSelectedRepo = useCallback(
+    (value: string) => {
+      setSelectedRepoState(value);
+      clearFieldError("repo");
+    },
+    [clearFieldError],
+  );
+
+  const setCustomRepoPath = useCallback(
+    (value: string) => {
+      setCustomRepoPathState(value);
+      clearFieldError("repo");
+    },
+    [clearFieldError],
+  );
+
+  const setTaskKey = useCallback(
+    (value: string) => {
+      setTaskKeyState(value);
+      clearFieldError("taskKey");
+    },
+    [clearFieldError],
+  );
+
+  const setPrompt = useCallback(
+    (value: string | ((prev: string) => string)) => {
+      setPromptState(value);
+      clearFieldError("prompt");
+    },
+    [clearFieldError],
+  );
 
   useEffect(() => {
     if (!open) {
       initializedRef.current = false;
       setAtAnchor(null);
       setShowDirBrowser(false);
+      setInvalidField(null);
       if (pollTimerRef.current) {
         clearInterval(pollTimerRef.current);
         pollTimerRef.current = null;
@@ -225,21 +307,27 @@ export function useLaunchTaskForm(params: {
       setLoggingInCodex(false);
       return;
     }
+
+    let cancelled = false;
     setError(null);
+    setInvalidField(null);
 
     Promise.all([httpClient.getSettings(), httpClient.getInstructions(), httpClient.getProviderStatuses()])
       .then(([s, inst, prov]) => {
+        if (cancelled) return;
         setSettings(s);
         setInstructions(inst);
         setProviders(prov.providers);
 
-        if (s.repos.length > 0 && !selectedRepo && !customRepoPath) {
-          setSelectedRepo(s.repos[0]!.path);
+        const currentRepo = repoSelectionRef.current;
+        if (s.repos.length > 0 && !currentRepo.selectedRepo && !currentRepo.customRepoPath) {
+          setSelectedRepoState(s.repos[0]!.path);
         }
 
         if (!initializedRef.current) {
           initializedRef.current = true;
           setTaskLimits(initLimitsFromSettings(s));
+          setRoleTemperatures(buildRoleTemperatures(s));
 
           const hasClaudeCode = prov.providers.some((p) => p.provider === "claude-code" && p.configured);
           const hasCodex = prov.providers.some((p) => p.provider === "openai-codex" && p.configured);
@@ -273,9 +361,14 @@ export function useLaunchTaskForm(params: {
         }
       })
       .catch((err) => {
+        if (cancelled) return;
         setError(err instanceof Error ? err.message : "Не удалось загрузить настройки");
       });
-  }, [open, selectedRepo, customRepoPath]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const effectiveRepoPath = selectedRepo === "__custom__" || !selectedRepo ? customRepoPath.trim() : selectedRepo;
 
@@ -341,7 +434,7 @@ export function useLaunchTaskForm(params: {
       }
       setSelectedRepo("__custom__");
     },
-    [settings],
+    [settings, setCustomRepoPath, setSelectedRepo],
   );
 
   const handleNativePickDirectory = async () => {
@@ -411,16 +504,20 @@ export function useLaunchTaskForm(params: {
     setRoleEfforts(buildRoleEffortsFromPreset(preset, settings));
   };
 
-  const handleRoleModelChange = (role: AgentRole, modelId: string) => {
-    const nextModels = { ...roleModels, [role]: modelId };
-    setRoleModels(nextModels);
-    setSelectedPreset(settings ? matchPresetId(nextModels, roleEfforts, presets, settings, instructions) : "custom");
-  };
-
-  const handleRoleEffortChange = (role: AgentRole, effort: ReasoningEffort) => {
-    const nextEfforts = { ...roleEfforts, [role]: effort };
-    setRoleEfforts(nextEfforts);
-    setSelectedPreset(settings ? matchPresetId(roleModels, nextEfforts, presets, settings, instructions) : "custom");
+  /** Applies a full character-select pick (model + loadout) for one role in a single state update. */
+  const handleRoleLoadoutChange = (
+    role: AgentRole,
+    next: { modelId?: string; effort?: ReasoningEffort; temperature?: number },
+  ) => {
+    const nextModels = next.modelId ? { ...roleModels, [role]: next.modelId } : roleModels;
+    const nextEfforts = next.effort ? { ...roleEfforts, [role]: next.effort } : roleEfforts;
+    if (next.modelId) setRoleModels(nextModels);
+    if (next.effort) setRoleEfforts(nextEfforts);
+    if (typeof next.temperature === "number") {
+      const clamped = Math.round(Math.max(0, Math.min(1.5, next.temperature)) * 10) / 10;
+      setRoleTemperatures((prev) => ({ ...prev, [role]: clamped }));
+    }
+    setSelectedPreset(settings ? matchPresetId(nextModels, nextEfforts, presets, settings, instructions) : "custom");
   };
 
   const handleApplyModelToAll = (modelId: string) => {
@@ -433,7 +530,7 @@ export function useLaunchTaskForm(params: {
     setSelectedPreset(settings ? matchPresetId(nextModels, roleEfforts, presets, settings, instructions) : "custom");
   };
 
-  const startOAuthPoll = (providerId: "claude-code" | "openai-codex", setBusy: (v: boolean) => void) => {
+  const startOAuthPoll = (providerId: "claude-code" | "openai-codex" | "google-antigravity", setBusy: (v: boolean) => void) => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -490,13 +587,27 @@ export function useLaunchTaskForm(params: {
     }
   };
 
+  const handleGoogleOAuthLogin = async () => {
+    setLoggingInGoogle(true);
+    setError(null);
+    try {
+      await httpClient.loginGoogleAntigravity();
+      startOAuthPoll("google-antigravity", setLoggingInGoogle);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось запустить вход Google OAuth");
+      setLoggingInGoogle(false);
+    }
+  };
+
   const toggleSkill = (id: string) => {
     setSelectedSkills((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
   const buildLimitsOverride = (): RunLimitsOverride => ({
     maxSteps: taskLimits.maxStepsUnlimited ? null : Math.max(1, Math.floor(Number(taskLimits.maxSteps) || 25)),
-    maxOutputTokens: taskLimits.maxTokensUnlimited ? null : Math.max(256, Math.floor(Number(taskLimits.maxOutputTokens) || 16384)),
+    maxOutputTokens: taskLimits.maxTokensUnlimited
+      ? null
+      : Math.max(256, Math.floor(Number(taskLimits.maxOutputTokens) || 16384)),
     maxBudgetUsd: taskLimits.maxBudgetUnlimited ? null : Math.max(0.05, Number(taskLimits.maxBudgetUsd) || 5),
     maxGateRetries: Math.max(1, Math.floor(Number(taskLimits.maxGateRetries) || 3)),
     maxReviewRounds: Math.max(1, Math.floor(Number(taskLimits.maxReviewRounds) || 2)),
@@ -505,17 +616,25 @@ export function useLaunchTaskForm(params: {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInvalidField(null);
 
     if (!effectiveRepoPath) {
+      setInvalidField("repo");
       setError("Выберите директорию проекта.");
+      focusFieldById("launch-repo-custom");
+      focusFieldById("launch-repo");
       return;
     }
     if (!taskKey.trim()) {
+      setInvalidField("taskKey");
       setError("Укажите ключ задачи (например, FRONT-412).");
+      focusFieldById("launch-task-key");
       return;
     }
     if (!prompt.trim()) {
+      setInvalidField("prompt");
       setError("Опишите задачу в поле промпта.");
+      focusFieldById("launch-prompt");
       return;
     }
 
@@ -524,9 +643,11 @@ export function useLaunchTaskForm(params: {
       mode,
       prompt: prompt.trim(),
       repoPath: effectiveRepoPath,
+      stageApprovalMode,
       presetId: selectedPreset === "custom" ? undefined : selectedPreset,
       modelOverrides: { ...roleModels },
       effortOverrides: { ...roleEfforts },
+      temperatureOverrides: { ...roleTemperatures },
       limitsOverride: buildLimitsOverride(),
       extraPinnedSkills: selectedSkills.length > 0 ? selectedSkills : undefined,
     };
@@ -534,9 +655,10 @@ export function useLaunchTaskForm(params: {
     setSubmitting(true);
     try {
       const { run } = await httpClient.createRun(payload);
-      setTaskKey("");
-      setPrompt("");
+      setTaskKeyState("");
+      setPromptState("");
       setSelectedSkills([]);
+      setInvalidField(null);
       onLaunched(run.id);
       onClose();
     } catch (err) {
@@ -553,6 +675,12 @@ export function useLaunchTaskForm(params: {
   const visibleRoles = showAllRoles ? ALL_ROLES : ALL_ROLES.filter((r) => activeModeRoles.has(r.id));
 
   const configuredProviders = new Set(providers.filter((p) => p.configured).map((p) => p.provider));
+  const unavailableProviders = new Set<string>();
+  if (providers.length > 0) {
+    for (const entry of settings?.model_catalog ?? []) {
+      if (!configuredProviders.has(entry.provider)) unavailableProviders.add(entry.provider);
+    }
+  }
   const missingRoleEntries: Array<{ role: AgentRole; provider: string }> = [];
   const missingProviders = new Set<string>();
   if (providers.length > 0 && activeModeConfig) {
@@ -596,6 +724,8 @@ export function useLaunchTaskForm(params: {
     setTaskKey,
     mode,
     setMode,
+    stageApprovalMode,
+    setStageApprovalMode,
     prompt,
     setPrompt,
     promptRef,
@@ -610,6 +740,7 @@ export function useLaunchTaskForm(params: {
     setSelectedPreset,
     roleModels,
     roleEfforts,
+    roleTemperatures,
     showAllRoles,
     setShowAllRoles,
     limitsOpen,
@@ -621,23 +752,26 @@ export function useLaunchTaskForm(params: {
     submitting,
     loggingInClaude,
     loggingInCodex,
+    loggingInGoogle,
     error,
+    invalidField,
     activeModeConfig,
     activeModeRoles,
     visibleRoles,
     missingRoleEntries,
     missingProviders,
+    unavailableProviders,
     applyPickedDirectory,
     handleNativePickDirectory,
     insertAtItem,
     handleTriggerAtButton,
     handleRemoveMentionChip,
     handleSelectPreset,
-    handleRoleModelChange,
-    handleRoleEffortChange,
+    handleRoleLoadoutChange,
     handleApplyModelToAll,
     handleClaudeOAuthLogin,
     handleCodexOAuthLogin,
+    handleGoogleOAuthLogin,
     toggleSkill,
     handleSubmit,
   };
