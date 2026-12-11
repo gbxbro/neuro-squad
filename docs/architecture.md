@@ -1,4 +1,4 @@
-# Архитектура AI SDLC Orchestrator
+# Архитектура Neuro Squad (AI SDLC Orchestrator)
 
 Проект разделён на две полностью независимые части — **`backend/`** (сервер на Bun + Hono + SQLite) и **`frontend/`** (React 19 + Vite + Tailwind CSS v4 SPA) — со строгим однонаправленным графом зависимостей, **0 циклических импортов** и **100% `kebab-case`** именованием файлов.
 
@@ -8,8 +8,8 @@
 
 | Часть | Точка входа | Архитектурный стиль | Назначение |
 | --- | --- | --- | --- |
-| **Frontend** | `frontend/src/main.tsx` (+ `frontend/index.html`) | Частичный **FSD** (Feature-Sliced Design) | Airy Cyber-Atelier UI (Light/Dark), разделение хуков/состояния и JSX, SSE-клиенты, интерактивные схемы |
-| **Backend** | `backend/src/index.ts` | **Layered Modular Monolith** | HTTP/SSE API, оркестрация SDLC-пайплайна, LLM/OAuth адаптеры, SQLite, Git worktree |
+| **Frontend** | `frontend/src/main.tsx` (+ `frontend/index.html`) | Частичный **FSD** (Feature-Sliced Design) | Airy Cyber-Atelier UI (Studio Titanium Gray / Brushed Graphite Studio), разделение хуков/состояния и JSX, SSE-клиенты, Neural Squad & CharacterSelect |
+| **Backend** | `backend/src/index.ts` | **Layered Modular Monolith** | HTTP/SSE API, оркестрация SDLC-пайплайна (auto & manual per-stage chat), LLM/OAuth адаптеры, SQLite, Git worktree |
 | **Контрактная граница** | `frontend/src/shared/api/contracts.ts` | Type-only bridge | Единственный файл фронтенда, импортирующий типы из `backend/src/` (строго `import type`) |
 
 ```text
@@ -25,19 +25,19 @@ ai-orchestrator/
 │       │   └── types.ts                  # Zod-схемы и порты (RunStore, LlmRunner, Workspace, EventBus)
 │       ├── modules/                      # Изолированные инфраструктурные модули (0 кросс-импортов между собой)
 │       │   ├── storage/                  # Drizzle ORM + bun:sqlite (WAL), RunRepository
-│       │   ├── llm/                      # Каталог моделей, классификатор ошибок, Claude/ChatGPT OAuth, Vercel AI SDK
+│       │   ├── llm/                      # Каталог моделей, error-classifier, Claude/ChatGPT/Google Antigravity OAuth, Vercel AI SDK
 │       │   ├── workspace/                # Git worktree, Quality Gate + Semaphore, безопасные agent-tools
 │       │   └── instructions/             # Загрузка/валидация agents/*.md, skills/*.md и <repo>/.agents/skills/
 │       ├── application/                  # Use-cases и оркестрация (работают поверх портов domain)
 │       │   ├── event-bus.ts              # Dual-SSE шина (summary + per-run trace.jsonl)
 │       │   ├── repo-context.ts           # Построение контекста репо, @mentions и чтение артефактов
-│       │   ├── pipeline-engine.ts        # Граф стадий, ретраи Quality Gate/Review, HITL-паузы
+│       │   ├── pipeline-engine.ts        # Граф стадий, manual/auto паузы и чат этапа, ретраи Quality Gate/Review
 │       │   └── run-manager.ts            # Жизненный цикл параллельных прогонов, AbortController, TTL-очистка
 │       └── api/                          # Тонкий HTTP/SSE транспорт (Hono + Zod)
 │           ├── schemas.ts                # Валидация входных payload
 │           └── routes/
 │               ├── runs-routes.ts        # CRUD прогонов, /retry, /stop, /approve, /handoff, /complete, SSE
-│               ├── settings-routes.ts    # Настройки, провайдеры, OAuth login, живая проверка моделей
+│               ├── settings-routes.ts    # Настройки, провайдеры, OAuth login (Claude/Codex/Antigravity), живая проверка моделей
 │               ├── analytics-routes.ts   # SQLite-метрики моделей и стадий
 │               ├── instructions-routes.ts# Редактор agents/*.md и skills/*.md
 │               └── filesystem-routes.ts  # Выбор папки (Finder / web browser) и @mention-поиск файлов
@@ -51,7 +51,7 @@ ai-orchestrator/
 │       │   ├── hooks/
 │       │   │   └── use-orchestrator-app.ts
 │       │   └── styles/
-│       │       └── global.css            # Tailwind CSS v4, Light/Dark токены, bg-studio, surface-glass
+│       │       └── global.css            # Tailwind CSS v4, Light/Dark токены, bg-aurora, surface-glass, motion keyframes
 │       ├── pages/                        # Страницы: логика в use-*.ts, рендер в *-page.tsx
 │       │   ├── workspace/                # use-workspace-run.ts + workspace-page.tsx
 │       │   ├── analytics/                # use-analytics.ts + analytics-page.tsx (адаптивные Recharts)
@@ -60,26 +60,29 @@ ai-orchestrator/
 │       ├── widgets/                      # Крупные самодостаточные UI-блоки
 │       │   ├── sidebar/                  # Плавающая glass-панель очереди запусков
 │       │   ├── stage-stepper/            # Шаги пайплайна, оценка «Готово», смена модели через ModelSelect
-│       │   ├── live-stream/              # stream-grouper.ts + live-stream.tsx
-│       │   ├── artifact-viewer/          # Просмотр артефактов, diff и review-замечаний
-│       │   └── launch-task/              # use-launch-task-form.ts + launch-task-modal.tsx (отряд агентов + выбор персонажа)
+│       │   ├── live-stream/              # stream-grouper.ts + live-stream.tsx + поэтапный чат правок
+│       │   ├── artifact-viewer/          # Просмотр артефактов, diff, plan.json и review-замечаний
+│       │   └── launch-task/              # use-launch-task-form.ts + launch-task-modal.tsx + squad-slot.tsx
 │       ├── features/                     # Переиспользуемые пользовательские сценарии
 │       │   ├── directory-picker/         # use-directory-browser.ts + directory-picker-modal.tsx
 │       │   └── hitl-approval/            # hitl-approval-panel.tsx
 │       └── shared/                       # Инфраструктура и дизайн-система без привязки к фичам
 │           ├── api/                      # contracts.ts (type-only!) + http-client.ts
 │           ├── hooks/                    # use-summary-stream.ts + use-run-stream.ts
-│           ├── lib/                      # assets.ts, cn.ts, formatters.ts, model-options.ts, theme.tsx
-│           └── ui/                       # badge, button, card (BentoCard), command, input, logo-placeholder,
-│                                         # markdown-view, model-select, pixel-meter, popover, select, tabs,
+│           ├── lib/                      # assets.ts, character-roster.ts, cn.ts, effort-neon.ts, formatters.ts, model-options.ts, theme.tsx
+│           └── ui/                       # badge, button, card (BentoCard), character-art, character-select,
+│                                         # character-showcase, character-stage, command, effort-picker, input,
+│                                         # logo-placeholder, markdown-view, model-select, neon-underglow,
+│                                         # pixel-meter, popover, range-slider, select, stat-tile, tabs,
 │                                         # textarea, theme-toggle, index.ts
 │
-├── public/assets/                        # Статические ассеты (characters/character-placeholder.jpg)
+├── public/assets/characters/             # 12 прозрачных PNG-персонажей семейств Claude/GPT/Gemini + character-placeholder.png
+├── docs/screenshots/                     # 2x Retina WebP-скриншоты интерфейса для README
 ├── components.json                       # Конфигурация shadcn-примитивов (алиасы @/shared/ui, @/shared/lib)
 ├── agents/                               # Системные промпты ролей (Git)
 ├── skills/                               # Командные скиллы (Git)
 ├── scripts/check-models.ts               # CLI-проверка доступности всех моделей (`bun run check:models`)
-└── tests/                                # 46 юнит- и интеграционных тестов (`bun test`)
+└── tests/                                # 52 юнит- и интеграционных теста в 10 файлах (`bun test`)
 ```
 
 ---
@@ -95,7 +98,7 @@ flowchart TB
     FE_PAGES["pages/ (workspace, analytics, settings, dev ui-kit)"]
     FE_WIDGETS["widgets/ (sidebar, stage-stepper, live-stream, artifact-viewer, launch-task)"]
     FE_FEATURES["features/ (directory-picker, hitl-approval)"]
-    FE_SHARED["shared/ (api/http-client, hooks/*-stream, lib/{theme,model-options,formatters}, ui/{BentoCard,ModelSelect,...})"]
+    FE_SHARED["shared/ (api/http-client, hooks/*-stream, lib/{theme,character-roster,effort-neon,model-options}, ui/{BentoCard,CharacterSelect,ModelSelect,...})"]
     FE_MAIN --> FE_APP --> FE_PAGES --> FE_WIDGETS --> FE_FEATURES --> FE_SHARED
   end
 
@@ -148,22 +151,22 @@ flowchart TB
 
 ---
 
-## 3. SDLC-пайплайн, Dual-SSE и OAuth
+## 3. SDLC-пайплайн, ручной/авто контроль, Dual-SSE и OAuth
 
 ```mermaid
 flowchart LR
   User["Пользователь (LaunchTaskModal)"] -->|POST /api/runs| RM["RunManager"]
   RM --> PE["PipelineEngine"]
 
-  subgraph STAGES["Граф стадий"]
+  subgraph STAGES["Граф стадий (auto / manual stageApprovalMode)"]
     direction LR
     Scout["Scout\n(кэш repo-profile)"] --> Planner["Planner / Researcher"]
-    Planner -->|feature / design| HITL["HITL пауза\n(утверждение плана)"]
-    HITL -->|approve / revise| Coder["Coder\n(git worktree)"]
+    Planner -->|"manual: пауза + чат этапа"| HITL["HITL / Stage Chat\n(approve или правка артефакта)"]
+    HITL -->|approve| Coder["Coder\n(git worktree)"]
     Coder --> Gate["Quality Gate\n(Semaphore + ретраи)"]
-    Gate -->|fail ≤ maxGateRetries| Coder
+    Gate -->|"fail <= maxGateRetries"| Coder
     Gate -->|pass| Reviewer["Reviewer\n(чистый контекст)"]
-    Reviewer -->|blockers ≤ maxReviewRounds| Coder
+    Reviewer -->|"blockers <= maxReviewRounds"| Coder
     Reviewer -->|approved| Ready["Ready / Done"]
   end
 
@@ -172,26 +175,33 @@ flowchart LR
   PE -->|"Channel 2: /api/runs/:id/stream + trace.jsonl"| Stream["LiveStream (32ms coalescing)"]
 ```
 
+### Поэтапный контроль (`stageApprovalMode`)
+- **`manual` (Вручную по этапам):** после завершения каждой стадии пайплайн сохраняет состояние в `stage-state.json` и переходит в `waiting_hitl`. Пользователь проверяет артефакты справа, при желании отправляет правку в поэтапный чат (`POST /api/runs/:id/approve` с `action: "revise"` — агент перезаписывает артефакт на месте) и утверждает переход к следующему этапу (`action: "approve"`).
+- **`auto` (Автоматически):** все стадии режима выполняются непрерывно до финального статуса `ready` без ручных остановок.
+
 ### Авторизация LLM и диагностика ошибок
 - **Подписки OAuth (`$0` API-расходов):**
-  - `claude-code` — Claude Pro/Max через официальный Claude Code OAuth CLI.
-  - `openai-codex` — ChatGPT Plus/Pro через OpenAI OAuth (`~/.codex/auth.json`, автоматический refresh токена).
+  - `claude-code` — Claude Pro/Max через официальный Claude Code OAuth CLI (`claude-code-oauth.ts`).
+  - `openai-codex` — ChatGPT Plus/Pro через OpenAI Codex OAuth (`openai-codex-oauth.ts`, `~/.codex/auth.json`, автоматический refresh токена).
+  - `google-antigravity` — Google AI Pro / Ultra через Google Antigravity OAuth ACP (`google-antigravity-oauth.ts`, модели `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`).
 - **API-ключи из `.env`:** `anthropic`, `openai`, `google`, `openai-compatible` (OpenRouter / Ollama). Ключи никогда не пишутся в SQLite и не отправляются в браузер (в UI отображается только маска последних 4 символов).
-- **Классификатор ошибок (`backend/src/modules/llm/error-classifier.ts`):** не подменяет ошибки общими фразами, а точно различает `insufficient_quota`, `auth_failed`, `model_not_found`, `high_demand`, `rate_limit`, `network` и выводит реальный HTTP-статус и причину.
+- **Классификатор ошибок (`backend/src/modules/llm/error-classifier.ts`):** точно различает `insufficient_quota`, `auth_failed`, `model_not_found`, `high_demand`, `rate_limit`, `network` и выводит реальный HTTP-статус и причину.
 
 ---
 
-## 4. Дизайн-система Airy Cyber-Atelier (Frontend UI)
+## 4. Дизайн-система Airy Cyber-Atelier & Neural Squad UI
 
-- **Стек UI:** Tailwind CSS v4 (`@tailwindcss/vite`, `tw-animate-css`), Radix UI примитивы (`Popover`, `Select`, `Tabs`, `Slot`), `cmdk`, `class-variance-authority`, `lucide-react`.
+- **Стек UI:** Tailwind CSS v4 (`@tailwindcss/vite`, `tw-animate-css`), Radix UI примитивы (`Popover`, `Select`, `Tabs`, `Slot`), `cmdk`, `class-variance-authority`, `lucide-react`, `recharts`.
 - **Темы (Light & Dark):**
-  - Светлая (**Pearl Studio**) и тёмная (**Graphite Studio**) темы заданы семантическими CSS-переменными в `frontend/src/app/styles/global.css` (`:root` и `.dark`): серый премиальный градиент фона (`.bg-studio`), матовое стекло (`.surface-glass`, `.surface-glass-strong`, `.surface-pill`, `.surface-field`, `.surface-tile`) и динамические токены `--model-accent*`.
+  - Светлая (**Studio Titanium Gray**) и тёмная (**Brushed Graphite Studio**) темы заданы семантическими CSS-переменными в `frontend/src/app/styles/global.css` (`:root` и `.dark`): студийный градиент с микро-шумом (`.bg-aurora`), матовое стекло (`.surface-glass`, `.surface-glass-strong`, `.surface-pill`, `.surface-field`, `.surface-tile`), лаймовый сигнал `--signal` и динамические токены `--model-accent*`.
   - Контекст темы (`frontend/src/shared/lib/theme.tsx`) поддерживает режимы `light | dark | system` с сохранением в `localStorage` и anti-FOUC inline-скриптом в `frontend/index.html`.
   - Графики Recharts (`analytics-page.tsx`) подписываются на `useTheme().resolvedTheme` и автоматически перестраивают палитру.
-- **Типографика:** локальные бандлы `@fontsource-variable/manrope` (`--font-sans`, кириллица), `@fontsource-variable/geist-mono` (`--font-mono`) и `@fontsource/silkscreen` + `@fontsource-variable/pixelify-sans` (`--font-pixel`).
-- **Ключевые кастомные компоненты (`frontend/src/shared/ui/`):**
+- **Типографика:** локальные бандлы `@fontsource-variable/manrope` + `@fontsource-variable/geist` (`--font-sans`), `@fontsource-variable/geist-mono` (`--font-mono`) и `@fontsource/silkscreen` (`--font-pixel`).
+- **Ключевые кастомные компоненты (`frontend/src/shared/ui/` и `widgets/launch-task/`):**
   - `BentoCard` (`card.tsx`) — стеклянная карточка с опциональными техническими кодами (`techCode`) и угловыми прицелами (`crosshairs`).
-  - `ModelSelect` (`model-select.tsx`) — комбинированный селектор на базе `Popover + cmdk` с поиском, клавиатурной навигацией, превью-карточкой персонажа (`previewSide="right" | "left"`), мини-аватарами на `< md` и пиксельными индикаторами [`PixelMeter`](../frontend/src/shared/ui/pixel-meter.tsx). Используется во всех точках выбора моделей (`launch-task-modal.tsx`, `stage-stepper.tsx`, `settings-page.tsx`).
-  - `model-options.ts` (`frontend/src/shared/lib/model-options.ts`) — адаптер каталога `ModelCatalogEntry → ModelOption` с реестром `MODEL_VISUAL_OVERRIDES` для последующей привязки индивидуального арта персонажей поверх `CHARACTER_PLACEHOLDER_IMAGE`.
-  - `LogoPlaceholder` (`logo-placeholder.tsx`) — изолированная заглушка логотипа в шапке.
+  - `SquadSlot` (`widgets/launch-task/squad-slot.tsx`) — карточка бойца отряда для каждой роли с портретом персонажа, тиром (`S/A/B/C-TIER`) и неоновой полосой (`effort-neon.ts`), где цвет отражает `reasoning effort`, а мягкость свечения — `temperature`.
+  - `CharacterSelect` (`character-select.tsx`) и `CharacterShowcase` (`character-showcase.tsx`) — полноэкранный экран выбора персонажа с фильтрами по фракциям/тирам, сортировкой, клавиатурной навигацией (`←/→`, `↑/↓`, `Enter`, `Esc`), `EffortPicker`, `RangeSlider` температуры и `PixelMeter` (`LOGIC`, `SPEED`, `PWR`).
+  - `ModelSelect` (`model-select.tsx`) — компактный селектор на базе `Popover + cmdk` с превью-карточкой персонажа (`previewSide="right" | "left"`), используется в `stage-stepper.tsx`, `settings-page.tsx` и быстрых переопределениях.
+  - `character-roster.ts` и `model-options.ts` — единый маппер `ModelCatalogEntry → ModelOption` с drop-in конвенцией `public/assets/characters/<character-key>.png` (один герой разделяется между OAuth и API каналами одной модели) и fallback на `character-placeholder.png`.
+  - `LogoPlaceholder` (`logo-placeholder.tsx`) — изолированный бренд-блок (`Orchestrator — Neural Squad Studio`) в шапке.
 - **Dev-витрина (`/ui-kit`):** подключается лениво через `React.lazy` строго при `import.meta.env.DEV` в `frontend/src/app/app.tsx` и полностью исключена из продакшн-бандла `frontend/dist`.

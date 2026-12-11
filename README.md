@@ -1,10 +1,70 @@
-# AI SDLC Orchestrator
+# Neuro Squad — AI SDLC Orchestrator
 
-Локальный веб-оркестратор для ежедневной разработки на **Bun + TypeScript + Hono + SQLite (Drizzle) + React 19 + Vite + Tailwind CSS v4**.
+> Локальный мультиагентный веб-оркестратор для ежедневной разработки на **Bun + TypeScript + Hono + SQLite (Drizzle) + React 19 + Vite + Tailwind CSS v4**.
 
-Позволяет параллельно запускать задачи в 5 режимах (`research`, `design`, `quick-fix`, `feature`, `audit`), изолировать правки через `git worktree`, контролировать качество через автоматический **Quality Gate** и **Reviewer** с чистым контекстом, утверждать планы в **HITL**, использовать подписки **Claude Pro/Max OAuth** и **ChatGPT Plus/Pro OAuth**, указывать конкретные файлы/папки через `@mention`, настраивать детальные лимиты (включая безлимит по шагам/токенам/бюджету) и сравнивать эффективность LLM-моделей на вкладке аналитики.
+Собирайте собственный **отряд нейроагентов** из моделей **Claude**, **OpenAI GPT** и **Google Gemini** (через личные OAuth-подписки с `$0` доп. расходов или API-ключи), запускайте задачи параллельно в 5 SDLC-режимах, изолируйте правки в отдельных `git worktree`, контролируйте каждый этап через **интерактивный чат-ревью** или полностью автономно, проверяйте код автоматическим **Quality Gate** и независимым **Reviewer** с чистым контекстом и отслеживайте эффективность моделей в встроенной аналитике.
 
-Интерфейс выполнен в дизайн-системе **Airy Cyber-Atelier** с поддержкой светлой (**Showroom Light**) и тёмной (**Obsidian Cyber-Atelier**) тем, парящей glass-навигацией, Bento-карточками и кастомным селектором моделей [`ModelSelect`](frontend/src/shared/ui/model-select.tsx) с превью персонажа и пиксельными метриками.
+<p align="center">
+  <img src="docs/screenshots/workspace-light.webp" alt="Рабочее пространство Neuro Squad в светлой теме Studio Titanium Gray" width="100%" />
+</p>
+
+---
+
+## Возможности продукта
+
+- **Отряд агентов и экран выбора персонажей (`Neural Squad`)** — каждая модель представлена уникальным персонажем (`public/assets/characters/*.png`), тиром (`S/A/B/C-TIER`), уровнем силы (`PWR`), пиксельными метриками (`LOGIC`, `SPEED`, контекст), неоновой подсветкой уровня рассуждений (`reasoning effort`: `LOW / MED / HIGH / MAX`) и температурой.
+- **5 режимов SDLC и эстафеты (`Handoff`)** — `research`, `design`, `quick-fix`, `feature` и `audit` с бесшовной передачей артефактов (`research.md`, `plan.json`, `design.md`, `audit.md`) между задачами.
+- **Два режима контроля пайплайна (`manual` / `auto`)**:
+  - **Вручную по этапам (`manual`)** — пауза после каждого этапа, просмотр артефактов справа и **интерактивный чат прямо внутри этапа** с перезаписью результата перед передачей дальше.
+  - **Автоматически (`auto`)** — сквозной прогон цепочки агентов без ручных пауз.
+- **3 OAuth-подписки (`$0` API) + 4 API-провайдера** — официальная авторизация **Claude Pro/Max**, **ChatGPT Plus/Pro (Codex)** и **Google AI Pro / Ultra (Antigravity ACP)**, а также API-ключи `Anthropic`, `OpenAI`, `Google` и `OpenAI-compatible` (OpenRouter / Ollama).
+- **Изоляция и контроль качества** — автоматический `git worktree` на ветке `ai/<taskKey>`, **Quality Gate** (`typecheck`, `lint`, `test`, `build`) с семафором и авто-ретраями, **Reviewer** в чистом контексте без истории Coder.
+- **Точное наведение и гибкие лимиты** — `@mention`-подсказки файлов и директорий целевого репозитория, выбор пресетов (`economy` / `balanced` / `maximum` / custom), настройка шагов, токенов и бюджета (включая безлимит).
+- **Аналитика в SQLite** — постоянные метрики `runs` и `stage_runs` (First-Pass Rate моделей, длительность по стадиям, доля «Принято как есть», расходы и динамика закрытых задач).
+
+---
+
+## Галерея интерфейса
+
+### 1. Сборка отряда агентов и выбор персонажа
+
+Формируйте состав отряда под каждый этап (`Scout`, `Planner`, `Coder`, `Reviewer`) в модалке запуска с живым превью героя, неоновой подсветкой `reasoning effort` и полноэкранным экраном выбора персонажей с фильтрацией по фракциям, тирам и характеристикам.
+
+<p align="center">
+  <img src="docs/screenshots/launch-squad-light.webp" alt="Модалка запуска задачи и отряд агентов с Gemini 4 Carbon в светлой теме" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/character-select-light.webp" alt="Полноэкранный выбор персонажа Gemini 4 Carbon с тирами, фильтрами и метриками" width="100%" />
+</p>
+
+### 2. HITL-проверка плана и поэтапный чат
+
+В ручном режиме оркестратор ставит паузу после каждого этапа: можно проверить артефакт справа, внести правки прямо в чате этапа и одним кликом передать задачу следующему агенту.
+
+<p align="center">
+  <img src="docs/screenshots/workspace-hitl-light.webp" alt="HITL-проверка плана и поэтапный чат в светлой теме" width="100%" />
+</p>
+
+### 3. Аналитика моделей и настройки провайдеров
+
+Сравнивайте First-Pass Rate, скорость по стадиям, стоимость и качество моделей на реальных задачах. В настройках собраны OAuth-подключения, пресеты ролей, репозитории, лимиты/TTL и встроенный редактор `agents/*.md` и `skills/*.md`.
+
+<p align="center">
+  <img src="docs/screenshots/analytics-light.webp" alt="Дашборд аналитики моделей и прогонов в светлой теме" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/settings-light.webp" alt="Настройки OAuth-подписок и API-провайдеров" width="100%" />
+</p>
+
+### 4. Поддержка тёмной темы (**Brushed Graphite Studio**)
+
+Полная адаптация всех экранов, карточек и графиков под светлую (**Studio Titanium Gray**), тёмную (**Brushed Graphite Studio**) и системную темы без мигания при загрузке.
+
+<p align="center">
+  <img src="docs/screenshots/workspace-dark.webp" alt="Рабочее пространство Neuro Squad в тёмной теме Brushed Graphite Studio" width="100%" />
+</p>
 
 ---
 
@@ -13,7 +73,7 @@
 ### Требования
 - [Bun](https://bun.sh/) `>= 1.2`
 - `git` в `PATH`
-- Подключённый OAuth-аккаунт (**Claude Pro/Max** или **ChatGPT Plus/Pro**) **или** API-ключ любого провайдера (`Anthropic`, `OpenAI`, `Google`, `OpenAI-compatible`)
+- Подключённый OAuth-аккаунт (**Claude Pro/Max**, **ChatGPT Plus/Pro** или **Google AI Pro/Ultra**) **или** API-ключ любого провайдера (`Anthropic`, `OpenAI`, `Google`, `OpenAI-compatible`)
 
 ### Установка и запуск
 
@@ -39,7 +99,7 @@ bun run dev:server
 bun run dev:web
 ```
 
-> **Dev-витрина UI-кита:** при запуске `bun run dev:web` доступна изолированная страница `http://localhost:5173/ui-kit` для проверки компонентов дизайн-системы и `ModelSelect` в обеих темах. В продакшн-сборку (`bun run build:web`) она не попадает.
+> **Dev-витрина UI-кита:** при запуске `bun run dev:web` доступна изолированная страница `http://localhost:5173/ui-kit` для проверки компонентов дизайн-системы, `ModelSelect` и `CharacterShowcase` в обеих темах. В продакшн-сборку (`bun run build:web`) она не попадает.
 
 #### Продакшн-режим (один процесс)
 
@@ -53,8 +113,9 @@ bun run start
 
 | Провайдер | Способ подключения | Примечание |
 | --- | --- | --- |
-| `claude-code` | Кнопка **«Войти через Claude OAuth»** в Настройках / модалке запуска | Подписка Claude Pro/Max (`$0` доп. расходов за API) |
-| `openai-codex` | Кнопка **«Войти через ChatGPT OAuth»** в Настройках / модалке запуска | Подписка ChatGPT Plus/Pro (`~/.codex/auth.json`, как в Zed) |
+| `claude-code` | Кнопка **«Войти через OAuth»** в Настройках / модалке запуска | Подписка Claude Pro/Max (`$0` доп. расходов за API) |
+| `openai-codex` | Кнопка **«Войти через OAuth»** в Настройках / модалке запуска | Подписка ChatGPT Plus/Pro (`~/.codex/auth.json`, авто-refresh) |
+| `google-antigravity` | Кнопка **«Войти через OAuth»** в Настройках / модалке запуска | Подписка Google AI Pro / Ultra через Antigravity ACP (`$0` API) |
 | `anthropic` | `ANTHROPIC_API_KEY` в `.env` | https://platform.claude.com/keys/api-keys |
 | `openai` | `OPENAI_API_KEY` в `.env` | https://platform.openai.com/api-keys |
 | `google` | `GOOGLE_GENERATIVE_AI_API_KEY` в `.env` | https://aistudio.google.com/api-keys |
@@ -65,8 +126,10 @@ bun run start
 - `ORCHESTRATOR_DB_PATH` — путь к SQLite БД (по умолчанию `./.data/orchestrator.db`)
 - `CLAUDE_CLI_PATH` — кастомный путь к бинарнику Claude Code CLI (опционально)
 - `CODEX_AUTH_PATH` — кастомный путь к `auth.json` для ChatGPT OAuth (по умолчанию `~/.codex/auth.json`)
+- `ANTIGRAVITY_ACP_PATH` — кастомный путь к серверу Google Antigravity ACP (опционально; находится автоматически в `PATH` или реестре Zed)
+- `GEMINI_HOME` — кастомная директория настроек Gemini/Antigravity (по умолчанию `~/.gemini`)
 
-> **Безопасность:** API-ключи и OAuth-токены никогда не сохраняются в SQLite и не передаются во фронтенд (в UI показывается только статус и последние 4 символа ключа).
+> **Безопасность:** API-ключи и OAuth-токены никогда не сохраняются в SQLite и не передаются во фронтенд (в UI отображается только статус подключения и последние 4 символа ключа).
 
 ---
 
@@ -79,6 +142,10 @@ bun run start
 | `quick-fix` | `Writes Code` | `scout -> coder -> gate -> reviewer` | Мелкий фикс или точечная доработка без отдельного планирования | — |
 | `feature` | `Writes Code` | `scout -> planner -> hitl -> coder -> gate -> reviewer` | Полный цикл разработки фичи с утверждением плана и ревью | — |
 | `audit` | `Read-Only` | `scout -> reviewer` | Независимый аудит текущей ветки/диффа | `-> quick-fix` |
+
+В любом режиме можно выбрать **способ передачи между этапами**:
+- `manual` (**Вручную по этапам**) — пауза после каждого шага с возможностью уточнить результат в чате этапа и перезаписать артефакты перед переходом дальше.
+- `auto` (**Автоматически**) — непрерывный прогон всей цепочки до финала без ручных подтверждений.
 
 ---
 
@@ -114,24 +181,27 @@ ai-orchestrator/
 │       └── shared/
 │           ├── api/              # contracts.ts (type-only), http-client.ts
 │           ├── hooks/            # use-summary-stream.ts, use-run-stream.ts
-│           ├── lib/              # assets.ts, cn.ts, formatters.ts, model-options.ts, theme.tsx
-│           └── ui/               # BentoCard, Button, Badge, ModelSelect, PixelMeter, Select, Popover, Tabs, ThemeToggle, LogoPlaceholder, MarkdownView, ...
-├── public/assets/                # Статические ассеты Vite (characters/character-placeholder.jpg и др.)
+│           ├── lib/              # assets.ts, character-roster.ts, cn.ts, effort-neon.ts, formatters.ts, model-options.ts, theme.tsx
+│           └── ui/               # BentoCard, Button, Badge, CharacterSelect, CharacterShowcase, CharacterStage,
+│                                 # EffortPicker, ModelSelect, NeonUnderglow, PixelMeter, RangeSlider, StatTile, ...
+├── public/assets/characters/     # Прозрачные PNG-персонажи семейств Claude / GPT / Gemini + character-placeholder.png
 ├── agents/                       # Системные промпты ролей (YAML frontmatter + Markdown)
 ├── skills/                       # Общие командные скиллы (YAML frontmatter + Markdown)
-├── docs/architecture.md          # Подробное описание слоёв, дизайн-системы и Mermaid-схемы
+├── docs/
+│   ├── architecture.md           # Подробное описание слоёв, дизайн-системы и Mermaid-схемы
+│   └── screenshots/              # Актуальные 2x Retina-скриншоты продукта
 ├── scripts/check-models.ts       # CLI-проверка доступности моделей
-└── tests/                        # Юнит- и интеграционные тесты
+└── tests/                        # 52 юнит- и интеграционных теста (10 файлов)
 ```
 
 ---
 
 ## 4. Дизайн-система и кастомизация UI
 
-- **Темы (`Light` / `Dark` / `System`):** управляются через [`ThemeProvider`](frontend/src/shared/lib/theme.tsx) и [`ThemeToggle`](frontend/src/shared/ui/theme-toggle.tsx) в шапке (`localStorage["ai-orchestrator-theme"]`, класс `.dark` на `<html>`, без мигания при загрузке благодаря скрипту в [`frontend/index.html`](frontend/index.html)). Токены палитр и утилиты (`.bg-studio`, `.surface-glass`, `.surface-pill`, `.surface-field`) определены в [`frontend/src/app/styles/global.css`](frontend/src/app/styles/global.css).
-- **Шрифты:** локально подключены через `@fontsource` в [`frontend/src/main.tsx`](frontend/src/main.tsx) — `Geist Variable` (UI), `Geist Mono Variable` (код/метрики/таблицы) и `Silkscreen` / `Pixelify Sans Variable` (пиксельные коды и микро-бейджи).
-- **Персонажи для моделей в `ModelSelect`:** по умолчанию все модели каталога используют заглушку `public/assets/characters/character-placeholder.jpg`. Чтобы привязать индивидуальный арт, акцентный цвет или статы к конкретной модели по её `id`, добавьте запись в `MODEL_VISUAL_OVERRIDES` в [`frontend/src/shared/lib/model-options.ts`](frontend/src/shared/lib/model-options.ts).
-- **Логотип:** в хедере используется изолированный компонент [`LogoPlaceholder`](frontend/src/shared/ui/logo-placeholder.tsx) — при появлении финального логотипа достаточно заменить его реализацию в одном файле.
+- **Темы (`Light` / `Dark` / `System`):** светлая **Studio Titanium Gray** и тёмная **Brushed Graphite Studio** управляются через [`ThemeProvider`](frontend/src/shared/lib/theme.tsx) и [`ThemeToggle`](frontend/src/shared/ui/theme-toggle.tsx) (`localStorage["ai-orchestrator-theme"]`, класс `.dark` на `<html>`, без мигания благодаря inline-скрипту в [`frontend/index.html`](frontend/index.html)). Палитра, фоновый градиент `.bg-aurora`, матовое стекло (`.surface-glass`, `.surface-pill`, `.surface-field`, `.surface-tile`) и лаймовый сигнал `--signal` определены в [`frontend/src/app/styles/global.css`](frontend/src/app/styles/global.css).
+- **Шрифты:** локально подключены через `@fontsource` в [`frontend/src/main.tsx`](frontend/src/main.tsx) — `Manrope Variable` + `Geist Variable` (UI и кириллица), `Geist Mono Variable` (код/метрики/таблицы) и `Silkscreen` (пиксельные бейджи, тиры и коды юнитов).
+- **Персонажи моделей (`Drop-in PNG`):** для каждого семейства моделей (`claude-opus`, `claude-sonnet`, `claude-haiku`, `gpt-astra`, `gpt-sol`, `gpt-terra`, `gpt-luna`, `gemini-carbon`, `gemini-neon`, `gemini-hydrogen`, `gemini-flash`, `gemini-flash-lite`) достаточно положить прозрачный PNG в `public/assets/characters/<character-key>.png` — маппер [`character-roster.ts`](frontend/src/shared/lib/character-roster.ts) автоматически подхватит арт для всех каналов доступа (OAuth и API). Дополнительные статы и акцентные цвета можно переопределить через `MODEL_VISUAL_OVERRIDES` в [`frontend/src/shared/lib/model-options.ts`](frontend/src/shared/lib/model-options.ts).
+- **Логотип:** в хедере используется изолированный компонент [`LogoPlaceholder`](frontend/src/shared/ui/logo-placeholder.tsx) — при необходимости бренд и SVG-знак меняются в одном файле.
 
 ---
 
@@ -142,13 +212,16 @@ ai-orchestrator/
 
 ```markdown
 ---
-role: coder
-defaultModel: anthropic/claude-sonnet-4-20250514
-tools: [listFiles, searchCode, readFile, writeFile, runCommand, loadSkill]
-maxSteps: 30
+id: coder
+defaultModel: anthropic/claude-sonnet-5-5
+access: full
+maxSteps: 35
+pinnedSkills:
+  - clean-typescript
+  - unit-testing
 ---
 
-Вы — старший разработчик...
+You are **Coder**, an autonomous software engineer working inside an isolated `git worktree` branch...
 ```
 
 ### 5.2. Скиллы (`skills/*.md` и `<repo>/.agents/skills/*.md`)
@@ -171,6 +244,6 @@ bun run start                       # Запуск сервера + раздач
 bun run check:models                # Живая проверка всех моделей каталога
 bun run check:models openai-codex   # Проверка моделей конкретного провайдера (или по подстроке)
 bun run typecheck                   # Проверка типов TypeScript (tsc --noEmit)
-bun test                            # Запуск всех 46 юнит- и интеграционных тестов
+bun test                            # Запуск всех 52 юнит- и интеграционных тестов (10 файлов)
 bun run db:push                     # Применение схемы Drizzle к SQLite
 ```
