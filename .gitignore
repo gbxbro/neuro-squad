@@ -4,6 +4,6 @@ node_modules/
 .workspaces/
 .env
 .env.local
-web/dist/
+frontend/dist/
 *.log
 .DS_Store
